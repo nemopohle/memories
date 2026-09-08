@@ -118,29 +118,11 @@ import SearchModal from '@components/modal/SearchModal.vue';
 
 import * as utils from '@services/utils';
 import * as nativex from '@native';
-import { translate as t } from '@services/l10n';
 import staticConfig from '@services/static-config';
 
-import ImageMultiple from 'vue-material-design-icons/ImageMultiple.vue';
-import FolderIcon from 'vue-material-design-icons/Folder.vue';
-import Star from 'vue-material-design-icons/Star.vue';
-import Video from 'vue-material-design-icons/PlayCircle.vue';
-import AlbumIcon from 'vue-material-design-icons/ImageAlbum.vue';
-import ArchiveIcon from 'vue-material-design-icons/PackageDown.vue';
-import CalendarIcon from 'vue-material-design-icons/Calendar.vue';
-import PeopleIcon from 'vue-material-design-icons/AccountBoxMultiple.vue';
-import MarkerIcon from 'vue-material-design-icons/MapMarker.vue';
-import TagsIcon from 'vue-material-design-icons/Tag.vue';
-import MapIcon from 'vue-material-design-icons/Map.vue';
 import CogIcon from 'vue-material-design-icons/Cog.vue';
-import SearchIcon from 'vue-material-design-icons/Magnify.vue';
 
-type NavItem = {
-  name: string;
-  title: string;
-  icon: any;
-  if?: any;
-};
+import { getNavItems, type NavItem } from '@services/nav';
 
 export default defineComponent({
   name: 'App',
@@ -168,17 +150,6 @@ export default defineComponent({
     AlbumShareModal,
     UploadModal,
 
-    ImageMultiple,
-    FolderIcon,
-    Star,
-    Video,
-    AlbumIcon,
-    ArchiveIcon,
-    CalendarIcon,
-    PeopleIcon,
-    MarkerIcon,
-    TagsIcon,
-    MapIcon,
     CogIcon,
   },
 
@@ -194,40 +165,12 @@ export default defineComponent({
       return nativex.has();
     },
 
-    recognize(): string | false {
-      if (!this.config.recognize_enabled) {
-        return false;
-      }
-
-      if (this.config.facerecognition_installed) {
-        return t('memories', 'People (Recognize)');
-      }
-
-      return t('memories', 'People');
-    },
-
-    facerecognition(): string | false {
-      if (!this.config.facerecognition_installed) {
-        return false;
-      }
-
-      if (this.config.recognize_enabled) {
-        return t('memories', 'People (Face Recognition)');
-      }
-
-      return t('memories', 'People');
-    },
-
     isFirstStart(): boolean {
       return this.config.timeline_path === '_empty_' && !this.routeIsPublic && !this.$route.query.noinit;
     },
 
     isConfigUnknown(): boolean {
       return this.config.timeline_path === '_unknown_';
-    },
-
-    showAlbums(): boolean {
-      return this.config.albums_enabled;
     },
 
     showNavigation(): boolean {
@@ -320,75 +263,7 @@ export default defineComponent({
 
   methods: {
     refreshNav() {
-      const navItems = [
-        {
-          name: 'timeline',
-          icon: ImageMultiple,
-          title: t('memories', 'Timeline'),
-        },
-        {
-          name: 'explore',
-          icon: SearchIcon,
-          title: t('memories', 'Explore'),
-        },
-        {
-          name: 'folders',
-          icon: FolderIcon,
-          title: t('memories', 'Folders'),
-        },
-        {
-          name: 'favorites',
-          icon: Star,
-          title: t('memories', 'Favorites'),
-        },
-        {
-          name: 'albums',
-          icon: AlbumIcon,
-          title: t('memories', 'Albums'),
-          if: this.showAlbums,
-        },
-        {
-          name: 'recognize',
-          icon: PeopleIcon,
-          title: this.recognize || '',
-          if: this.recognize,
-        },
-        {
-          name: 'facerecognition',
-          icon: PeopleIcon,
-          title: this.facerecognition || '',
-          if: this.facerecognition,
-        },
-        {
-          name: 'archive',
-          icon: ArchiveIcon,
-          title: t('memories', 'Archive'),
-        },
-        {
-          name: 'thisday',
-          icon: CalendarIcon,
-          title: t('memories', 'On this day'),
-        },
-        {
-          name: 'places',
-          icon: MarkerIcon,
-          title: t('memories', 'Places'),
-          if: this.config.places_gis > 0,
-        },
-        {
-          name: 'map',
-          icon: MapIcon,
-          title: t('memories', 'Map'),
-        },
-        {
-          name: 'tags',
-          icon: TagsIcon,
-          title: t('memories', 'Tags'),
-          if: this.config.systemtags_enabled,
-        },
-      ];
-
-      this.navItems = navItems.filter((item) => typeof item.if === 'undefined' || Boolean(item.if));
+      this.navItems = getNavItems(this.config);
     },
 
     linkClick() {
