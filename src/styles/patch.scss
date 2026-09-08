@@ -34,3 +34,43 @@ div.oc-dialog[role='dialog'] {
     }
   }
 }
+
+// The Nextcloud viewer shows documents Memories has no viewer of its own for,
+// e.g. PDFs. Its NcModal navigation arrows are thin and low contrast, which
+// vanishes on a document page; give them the weight of the arrows in the
+// Memories photo viewer. The dark disc keeps them readable on both a white
+// scan and a dark mode PDF.
+//
+// Sizes go through the custom properties of NcButton and NcIconSvgWrapper:
+// .button-vue--icon-only sets width with !important, so setting width here
+// would not take. Memories never uses NcModal's own navigation, so this can
+// only ever apply to the Nextcloud viewer.
+.modal-wrapper {
+  > .button-vue.prev,
+  > .button-vue.next {
+    --button-size: 64px;
+    --button-radius: 50%;
+
+    color: #fff !important;
+    background-color: rgba(0, 0, 0, 0.45) !important;
+    border: none !important;
+
+    .icon-vue {
+      --icon-size: 44px;
+    }
+
+    &:hover,
+    &:focus-visible {
+      background-color: rgba(0, 0, 0, 0.7) !important;
+    }
+
+    // Leave more of the page visible on small screens
+    @media (max-width: 768px) {
+      --button-size: 48px;
+
+      .icon-vue {
+        --icon-size: 32px;
+      }
+    }
+  }
+}

@@ -103,6 +103,45 @@ declare module '@typings' {
     stackraw?: IPhoto[];
   };
 
+  /** A file inside a "Dokumente" folder, as returned by the documents API. */
+  export type IDocument = {
+    /** Nextcloud ID of file */
+    fileid: number;
+    /** Path relative to the user folder, e.g. /Kernfamilie/Dokumente/Postkarten/Karte1958.jpg */
+    path: string;
+    /** Base name of file, e.g. Karte1958.jpg */
+    basename: string;
+    /** Mime type of file */
+    mimetype: string;
+    /** Etag from server */
+    etag: string;
+    /** Modification time (unix seconds) */
+    mtime: number;
+    /** Size in bytes */
+    size: number;
+    /** Path relative to the document folder, e.g. /Postkarten/Karte1958.jpg */
+    filename: string;
+    /** Name of the archive folder holding the document folder, if any */
+    label: string;
+    /** Whether Nextcloud can render a preview for this file */
+    haspreview: boolean;
+    /** Width of the image, if it is indexed */
+    w?: number;
+    /** Height of the image, if it is indexed */
+    h?: number;
+  };
+
+  /** Opaque position inside the document listing */
+  export type IDocumentCursor = {
+    src: number;
+    offset: number;
+  };
+
+  export type IDocumentPage = {
+    files: IDocument[];
+    next: IDocumentCursor | null;
+  };
+
   export interface IImageInfo {
     fileid: number;
     dayid: number;

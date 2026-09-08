@@ -21,6 +21,11 @@ declare global {
       Sidebar?: any;
       App?: any;
     };
+    /** Nextcloud viewer app; only present if the app is enabled */
+    Viewer?: {
+      open: (opts: { path: string; [key: string]: any }) => void;
+      close?: () => void;
+    };
     Theming?: {
       name: string;
       enabledThemes: any[];

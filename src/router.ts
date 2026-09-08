@@ -5,6 +5,7 @@ import { generateUrl } from '@nextcloud/router';
 
 import Timeline from '@components/Timeline.vue';
 import Explore from '@components/Explore.vue';
+import Documents from '@components/Documents.vue';
 import SplitTimeline from '@components/SplitTimeline.vue';
 import ClusterView from '@components/ClusterView.vue';
 import NativeXSetup from '@native/Setup.vue';
@@ -18,6 +19,7 @@ export type RouteId =
   | 'Folders'
   | 'Favorites'
   | 'Videos'
+  | 'Documents'
   | 'Albums'
   | 'Archive'
   | 'ThisDay'
@@ -59,6 +61,13 @@ export const routes: { [key in RouteId]: RouteConfig } = {
     component: Timeline,
     name: 'videos',
     props: (route: Route) => ({ rootTitle: t('memories', 'Videos') }),
+  },
+
+  Documents: {
+    path: '/documents',
+    component: Documents,
+    name: 'documents',
+    props: (route: Route) => ({ rootTitle: t('memories', 'Documents') }),
   },
 
   Albums: {

@@ -60,6 +60,7 @@ import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
 import FolderIcon from 'vue-material-design-icons/Folder.vue';
 import StarIcon from 'vue-material-design-icons/Star.vue';
 import VideoIcon from 'vue-material-design-icons/PlayCircle.vue';
+import DocumentIcon from 'vue-material-design-icons/FileDocumentMultipleOutline.vue';
 import ArchiveIcon from 'vue-material-design-icons/PackageDown.vue';
 import CalendarIcon from 'vue-material-design-icons/Calendar.vue';
 import MapIcon from 'vue-material-design-icons/Map.vue';
@@ -109,6 +110,11 @@ export default defineComponent({
         name: t('memories', 'Videos'),
         icon: VideoIcon,
         link: '/videos',
+      },
+      {
+        name: t('memories', 'Documents'),
+        icon: DocumentIcon,
+        link: '/documents',
       },
       {
         name: t('memories', 'Archive'),
