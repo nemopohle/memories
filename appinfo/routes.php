@@ -17,6 +17,7 @@ return [
         ['name' => 'Page#main', 'url' => '/', 'verb' => 'GET'],
         ['name' => 'Page#favorites', 'url' => '/favorites', 'verb' => 'GET'],
         ['name' => 'Page#videos', 'url' => '/videos', 'verb' => 'GET'],
+        ['name' => 'Page#documents', 'url' => '/documents', 'verb' => 'GET'],
         ['name' => 'Page#archive', 'url' => '/archive', 'verb' => 'GET'],
         ['name' => 'Page#thisday', 'url' => '/thisday', 'verb' => 'GET'],
         ['name' => 'Page#map', 'url' => '/map', 'verb' => 'GET'],
@@ -45,6 +46,9 @@ return [
         ['name' => 'Days#day', 'url' => '/api/days', 'verb' => 'POST'],
         ['name' => 'Days#dayGet', 'url' => '/api/days/{id}', 'verb' => 'GET'],
         ['name' => 'Folders#sub', 'url' => '/api/folders/sub', 'verb' => 'GET'],
+
+        ['name' => 'Documents#categories', 'url' => '/api/documents/categories', 'verb' => 'GET'],
+        ['name' => 'Documents#list', 'url' => '/api/documents/list', 'verb' => 'GET'],
 
         ['name' => 'Clusters#list', 'url' => '/api/clusters/{backend}', 'verb' => 'GET'],
         ['name' => 'Clusters#preview', 'url' => '/api/clusters/{backend}/preview', 'verb' => 'GET'],

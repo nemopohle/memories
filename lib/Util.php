@@ -165,6 +165,17 @@ final class Util
     }
 
     /**
+     * Check if the Nextcloud viewer is enabled for this user.
+     *
+     * Memories has its own viewer for photos and videos; the Nextcloud one
+     * is used for documents it cannot show itself, such as PDFs.
+     */
+    public static function viewerIsEnabled(): bool
+    {
+        return \OC::$server->get(IAppManager::class)->isEnabledForUser('viewer');
+    }
+
+    /**
      * Check if link sharing is allowed.
      *
      * @todo Check if link sharing is enabled to show the button

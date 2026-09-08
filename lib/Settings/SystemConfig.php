@@ -42,6 +42,16 @@ final class SystemConfig
         // that existing installations are unaffected until it is turned on.
         'memories.xmp_faces.enabled' => false,
 
+        // Name of the folder that holds historical documents (diary pages,
+        // postcards, letters, certificates, scans). Anything below a folder
+        // with this name inside a timeline path is shown in the Documents
+        // view and excluded from the regular timeline.
+        'memories.documents.folder_name' => 'Dokumente',
+
+        // MIME types shown in the Documents view. A value containing '%' is
+        // matched with LIKE, so 'image/%' works to widen this list.
+        'memories.documents.mimetypes' => ['application/pdf', 'image/jpeg'],
+
         // Places database type identifier
         'memories.gis_type' => -1,
 
