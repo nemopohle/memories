@@ -8,7 +8,7 @@
     </NcActions>
 
     <div class="name">
-      <div :class="{ 'rename-hover': isReal }" @click="rename">
+      <div :class="{ 'rename-hover': isEditable }" @click="rename">
         {{ displayName }}
       </div>
     </div>
@@ -23,8 +23,8 @@
           </NcActionButton>
         </template>
 
-        <!-- real cluster -->
-        <template v-if="isReal">
+        <!-- real cluster, backed by an app that can be edited -->
+        <template v-if="isEditable">
           <NcActionButton :aria-label="t('memories', 'Rename person')" @click="rename" close-after-click>
             {{ t('memories', 'Rename person') }}
             <template #icon> <EditIcon :size="20" /> </template>
@@ -37,13 +37,6 @@
             {{ t('memories', 'Merge with different person') }}
             <template #icon> <MergeIcon :size="20" /> </template>
           </NcActionButton>
-          <NcActionCheckbox
-            :aria-label="t('memories', 'Mark person in preview')"
-            :checked.sync="config.show_face_rect"
-            @change="changeShowFaceRect"
-          >
-            {{ t('memories', 'Mark person in preview') }}
-          </NcActionCheckbox>
           <NcActionButton
             :aria-label="t('memories', 'Remove person')"
             @click="refs.deleteModal.open()"
@@ -52,6 +45,17 @@
             {{ t('memories', 'Remove person') }}
             <template #icon> <DeleteIcon :size="20" /> </template>
           </NcActionButton>
+        </template>
+
+        <!-- real cluster, any backend -->
+        <template v-if="isReal">
+          <NcActionCheckbox
+            :aria-label="t('memories', 'Mark person in preview')"
+            :checked.sync="config.show_face_rect"
+            @change="changeShowFaceRect"
+          >
+            {{ t('memories', 'Mark person in preview') }}
+          </NcActionCheckbox>
         </template>
       </NcActions>
     </div>
@@ -118,6 +122,11 @@ export default defineComponent({
       return this.name && this.name !== this.c.FACE_NULL;
     },
 
+    isEditable() {
+      // People from file metadata are owned by the file, not by Memories
+      return this.isReal && !this.routeIsXmpFaces;
+    },
+
     displayName() {
       if (this.routeIsRecognizeUnassigned) {
         return this.t('memories', 'Unassigned faces');
@@ -136,7 +145,7 @@ export default defineComponent({
     },
 
     rename() {
-      if (this.isReal) this.refs.editModal.open();
+      if (this.isEditable) this.refs.editModal.open();
     },
 
     openUnassigned() {

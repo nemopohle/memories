@@ -37,6 +37,11 @@ final class SystemConfig
         // Blacklist file or folder paths by regex
         'memories.index.path.blacklist' => '\/@(Recycle|eaDir)\/',
 
+        // Import embedded XMP face regions (e.g. written by digiKam) during
+        // indexing, and show those people in their own view. Off by default so
+        // that existing installations are unaffected until it is turned on.
+        'memories.xmp_faces.enabled' => false,
+
         // Places database type identifier
         'memories.gis_type' => -1,
 

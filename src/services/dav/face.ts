@@ -15,7 +15,7 @@ import type { IFace, IPhoto } from '@typings';
  * Get list of faces
  * @param app Backend app to use
  */
-export async function getFaceList(app: 'recognize' | 'facerecognition') {
+export async function getFaceList(app: 'recognize' | 'facerecognition' | 'xmpfaces') {
   return (await axios.get<IFace[]>(API.FACE_LIST(app))).data;
 }
 

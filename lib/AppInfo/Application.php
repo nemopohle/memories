@@ -98,6 +98,7 @@ final class Application extends App implements IBootstrap
         ClustersBackend\PlacesBackend::register();
         ClustersBackend\RecognizeBackend::register();
         ClustersBackend\FaceRecognitionBackend::register();
+        ClustersBackend\XmpFacesBackend::register();
 
         // Extra hooks for native extension calls
         if (Util::callerIsNative()) {

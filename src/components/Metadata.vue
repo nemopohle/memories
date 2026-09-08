@@ -391,12 +391,18 @@ export default defineComponent({
     people(): IFace[] {
       const clusters = this.baseInfo?.clusters;
 
+      // show the people of whichever view we are in
+      if (this.routeIsXmpFaces) {
+        return clusters?.xmpfaces ?? [];
+      }
+
       // force face-recognition on its own route, or if recognize is disabled
       if (this.routeIsFaceRecognition || !this.config.recognize_enabled) {
         return clusters?.facerecognition ?? [];
       }
 
-      return clusters?.recognize ?? [];
+      // fall back to the metadata people if no detection app is on
+      return clusters?.recognize ?? clusters?.xmpfaces ?? [];
     },
 
     isShared(): boolean {
@@ -415,6 +421,7 @@ export default defineComponent({
             this.config.albums_enabled ? 'albums' : null,
             this.config.recognize_enabled ? 'recognize' : null,
             this.config.facerecognition_enabled ? 'facerecognition' : null,
+            this.config.xmpfaces_enabled ? 'xmpfaces' : null,
           ]
             .filter((c) => c)
             .join(',');

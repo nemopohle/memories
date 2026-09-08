@@ -19,6 +19,12 @@
         link="/facerecognition"
         :clusters="facerecognition"
       />
+      <ClusterHList
+        v-if="xmpfaces.length"
+        :title="xmpfacesTitle"
+        link="/xmpfaces"
+        :clusters="xmpfaces"
+      />
       <ClusterHList v-if="places.length" :title="t('memories', 'Places')" link="/places" :clusters="places" />
       <ClusterHList v-if="tags.length" :title="t('memories', 'Tags')" link="/tags" :clusters="tags" />
 
@@ -84,6 +90,7 @@ export default defineComponent({
     config: {} as IConfig,
     recognize: [] as ICluster[],
     facerecognition: [] as ICluster[],
+    xmpfaces: [] as ICluster[],
     places: [] as ICluster[],
     tags: [] as ICluster[],
 
@@ -147,6 +154,10 @@ export default defineComponent({
       this.load(this.getFaceRecognition);
     }
 
+    if (this.config.xmpfaces_enabled) {
+      this.load(this.getXmpFaces);
+    }
+
     if (this.config.places_gis > 0) {
       this.load(this.getPlaces);
     }
@@ -157,6 +168,17 @@ export default defineComponent({
 
     // Remove categories that should not be shown
     this.categories = this.categories.filter((c) => !c.if || c.if());
+  },
+
+  computed: {
+    xmpfacesTitle(): string {
+      // Disambiguate when another people view is present, as the sidebar does
+      if (this.config.recognize_enabled || this.config.facerecognition_enabled) {
+        return t('memories', 'People (Metadata)');
+      }
+
+      return t('memories', 'People');
+    },
   },
 
   methods: {
@@ -177,6 +199,10 @@ export default defineComponent({
 
     async getFaceRecognition() {
       this.facerecognition = (await dav.getFaceList('facerecognition')).slice(0, 10);
+    },
+
+    async getXmpFaces() {
+      this.xmpfaces = (await dav.getFaceList('xmpfaces')).slice(0, 10);
     },
 
     async getPlaces() {

@@ -130,6 +130,7 @@ declare module '@typings' {
       albums?: IAlbum[];
       recognize?: IFace[];
       facerecognition?: IFace[];
+      xmpfaces?: IFace[];
     };
   }
 

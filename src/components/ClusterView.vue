@@ -109,6 +109,8 @@ export default defineComponent({
           this.items = await dav.getFaceList('recognize');
         } else if (this.routeIsFaceRecognition) {
           this.items = await dav.getFaceList('facerecognition');
+        } else if (this.routeIsXmpFaces) {
+          this.items = await dav.getFaceList('xmpfaces');
         } else if (this.routeIsPlaces) {
           this.items = await dav.getPlaces();
         }

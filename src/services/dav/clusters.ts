@@ -9,8 +9,11 @@ export const clusterIs = {
   tag: (cluster: ICluster): cluster is ITag => cluster.cluster_type === 'tags',
   recognize: (cluster: ICluster): cluster is IFace => cluster.cluster_type === 'recognize',
   facerecognition: (cluster: ICluster): cluster is IFace => cluster.cluster_type === 'facerecognition',
+  xmpfaces: (cluster: ICluster): cluster is IFace => cluster.cluster_type === 'xmpfaces',
   face: (cluster: ICluster): cluster is IFace =>
-    cluster.cluster_type === 'recognize' || cluster.cluster_type === 'facerecognition',
+    cluster.cluster_type === 'recognize' ||
+    cluster.cluster_type === 'facerecognition' ||
+    cluster.cluster_type === 'xmpfaces',
 };
 
 /**

@@ -157,6 +157,7 @@ export default defineComponent({
         const results = await Promise.allSettled([
           this.config.recognize_enabled ? dav.getFaceList('recognize') : noop,
           this.config.facerecognition_enabled ? dav.getFaceList('facerecognition') : noop,
+          this.config.xmpfaces_enabled ? dav.getFaceList('xmpfaces') : noop,
           this.config.places_gis > 0 ? dav.getPlaces({ covers: 0 }) : noop,
           this.config.systemtags_enabled ? dav.getTags() : noop,
           this.config.albums_enabled ? dav.getAlbums() : noop,

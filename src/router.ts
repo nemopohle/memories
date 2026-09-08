@@ -23,6 +23,7 @@ export type RouteId =
   | 'ThisDay'
   | 'Recognize'
   | 'FaceRecognition'
+  | 'XmpFaces'
   | 'Places'
   | 'Tags'
   | 'FolderShare'
@@ -85,6 +86,13 @@ export const routes: { [key in RouteId]: RouteConfig } = {
     path: '/recognize/:user?/:name?',
     component: ClusterView,
     name: 'recognize',
+    props: (route: Route) => ({ rootTitle: t('memories', 'People') }),
+  },
+
+  XmpFaces: {
+    path: '/xmpfaces/:user?/:name?',
+    component: ClusterView,
+    name: 'xmpfaces',
     props: (route: Route) => ({ rootTitle: t('memories', 'People') }),
   },
 
@@ -187,7 +195,7 @@ for (const [key, value] of Object.entries(routes)) {
 // Extra route checkers
 defineRouteChecker('routeIsPublic', (route) => route?.name?.endsWith('-share') ?? false);
 defineRouteChecker('routeIsPeople', (route) =>
-  [routes.Recognize.name, routes.FaceRecognition.name].includes(route?.name ?? ''),
+  [routes.Recognize.name, routes.FaceRecognition.name, routes.XmpFaces.name].includes(route?.name ?? ''),
 );
 defineRouteChecker(
   'routeIsRecognizeUnassigned',
@@ -202,6 +210,7 @@ defineRouteChecker('routeIsCluster', (route) =>
     routes.Albums.name,
     routes.Recognize.name,
     routes.FaceRecognition.name,
+    routes.XmpFaces.name,
     routes.Places.name,
     routes.Tags.name,
   ].includes(route?.name ?? ''),

@@ -20,7 +20,10 @@ final class Exif
 
     private const FORBIDDEN_EDIT_MIMES = ['image/bmp', 'image/x-dcraw', 'video/MP2T']; // also update const.ts
     private const EXIFTOOL_TIMEOUT = 30000;
-    private const EXIFTOOL_ARGS = ['-api', 'QuickTimeUTC=1', '-api', 'LargeFileSupport=1', '-n', '-json'];
+    // struct=2 returns XMP structures both flattened and structured. The
+    // structured form is needed to keep face region names attached to their own
+    // rectangle; the flattened form is kept so every other tag is unchanged.
+    private const EXIFTOOL_ARGS = ['-api', 'QuickTimeUTC=1', '-api', 'LargeFileSupport=1', '-api', 'struct=2', '-n', '-json'];
 
     /** Opened instance of exiftool when running in command mode */
     /** @var null|resource */

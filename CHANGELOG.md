@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- **Feature**: Import people from face regions embedded in files (e.g. digiKam), without face detection
+
 - **Fix**: Copied files are now immediately indexed
 - **Fix**: Improved and 20x faster planet database setup
 - **Feature**: Huawei Moving Picture support
