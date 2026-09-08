@@ -6,6 +6,7 @@ namespace OCA\Memories\Controller;
 
 use OCA\Memories\Db\TimelineRoot;
 use OCA\Memories\Exceptions;
+use OCA\Memories\Service\Documents;
 use OCA\Memories\Util;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -58,6 +59,10 @@ final class FoldersController extends GenericApiController
             // Get the subfolders
             /** @psalm-suppress InternalMethod */
             $folders = $view->getDirectoryContent($node->getPath(), FileInfo::MIMETYPE_FOLDER, $node);
+
+            // Document folders have their own view and are excluded from the
+            // timeline, so they are not offered for browsing here either.
+            $folders = array_filter($folders, static fn ($f) => !Documents::isFolderName($f->getName()));
 
             // Sort by name
             usort($folders, static fn ($a, $b) => strnatcmp($a->getName(), $b->getName()));

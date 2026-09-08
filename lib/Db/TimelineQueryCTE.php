@@ -39,6 +39,14 @@ trait TimelineQueryCTE
         // Whether to filter out hidden folders
         $CLS_HIDDEN_JOIN = $hidden ? '1 = 1' : "f.name NOT LIKE '.%'";
 
+        // Never descend into document folders (e.g. "Kernfamilie/Dokumente").
+        // Scanned letters and postcards are regular JPEGs and stay in the
+        // index for the Documents view, but they must not show up in the
+        // timeline; excluding the subtree here keeps them out of every
+        // recursive query (timeline, folders, map, archive) at once.
+        // The value is bound in TimelineQueryDays::addSubfolderJoinParams.
+        $CLS_DOCUMENTS = 'f.name <> :documentsFolder';
+
         // On MySQL or MariaDB, provide the hint to use the index
         // The index is not used sometimes since the table is unbalanced
         // and fs_parent is used instead
@@ -66,7 +74,8 @@ trait TimelineQueryCTE
                 ON (
                     f.parent = c.fileid AND
                     f.mimetype = ({$FOLDER_MIME_QUERY}) AND
-                    ({$CLS_HIDDEN_JOIN})
+                    ({$CLS_HIDDEN_JOIN}) AND
+                    ({$CLS_DOCUMENTS})
                 )
             WHERE (
                 {$CLS_NOMEDIA}

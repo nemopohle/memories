@@ -6,6 +6,7 @@ namespace OCA\Memories\Db;
 
 use OCA\Memories\ClustersBackend;
 use OCA\Memories\Exif;
+use OCA\Memories\Service\Documents;
 use OCA\Memories\Settings\SystemConfig;
 use OCA\Memories\Util;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -383,6 +384,7 @@ trait TimelineQueryDays
     ): void {
         // Add query parameters
         $query->setParameter('topFolderIds', $root->getIds(), IQueryBuilder::PARAM_INT_ARRAY);
+        $query->setParameter('documentsFolder', Documents::folderName(), IQueryBuilder::PARAM_STR);
 
         if ($archive) {
             $query->setParameter('cteFoldersArchive', true, IQueryBuilder::PARAM_BOOL);
