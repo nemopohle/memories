@@ -39,3 +39,9 @@ bin-ext/
 
 # Local agent e2e context (see AGENTS.md)
 .agent.yaml
+
+# GEDCOM fixtures hold family data, kept private
+tests/assets/genealogy/*.ged
+
+# oh-my-claudecode state
+.omc/
