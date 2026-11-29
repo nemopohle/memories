@@ -40,6 +40,10 @@ find "$VOL" -mindepth 1 -delete
 ssh "$OLD" "tar -C /var/lib/docker/volumes/familycloud_nextcloud_data/_data --numeric-owner -cf - ." \
   | tar -C "$VOL" --numeric-owner -xpf -
 
+# config.php comes from the old instance, which is in maintenance mode now.
+# Start here without it, or the upgrade on first start cannot finish.
+sed -i "s/'maintenance' => true,/'maintenance' => false,/" "$VOL/config/config.php"
+
 if [ "$REHEARSAL" = 1 ]; then
   echo "== Start app only (rehearsal)"
   $C up -d --no-deps --force-recreate app
