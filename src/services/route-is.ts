@@ -36,6 +36,9 @@ export function routeIs(route: RouteLocation) {
     get Videos(): boolean {
       return isName(route, routes.Videos.name);
     },
+    get Documents(): boolean {
+      return isName(route, routes.Documents.name);
+    },
     get Panoramas(): boolean {
       return isName(route, routes.Panoramas.name);
     },

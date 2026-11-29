@@ -10,6 +10,13 @@ declare global {
 
   var OC: Nextcloud.Common.OC;
   var OCP: Nextcloud.Common.OCP;
+  var OCA: {
+    /** Nextcloud viewer app; only present if the app is enabled */
+    Viewer?: {
+      open: (opts: { path: string; [key: string]: any }) => void;
+      close?: () => void;
+    };
+  };
 
   /**
    * Global Memories object. Initialized in main.ts

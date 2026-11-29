@@ -35,6 +35,13 @@ export const routes = {
     props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'Videos') }),
   },
 
+  Documents: {
+    path: '/documents',
+    component: () => import('@components/Documents.vue'),
+    name: 'documents',
+    props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'Documents') }),
+  },
+
   Panoramas: {
     path: '/panoramas',
     component: () => import('@components/Timeline.vue'),

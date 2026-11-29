@@ -89,6 +89,14 @@ export class API {
     return tok(gen(`${BASE}/folders/sub`));
   }
 
+  static DOCUMENTS_CATEGORIES() {
+    return gen(`${BASE}/documents/categories`);
+  }
+
+  static DOCUMENTS_LIST() {
+    return gen(`${BASE}/documents/list`);
+  }
+
   static ALBUM_LIST() {
     return gen(`${BASE}/clusters/albums`);
   }

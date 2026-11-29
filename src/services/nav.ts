@@ -5,6 +5,7 @@ import { translate as t } from '@services/l10n';
 import ImageMultiple from 'vue-material-design-icons/ImageMultiple.vue';
 import VideoIcon from 'vue-material-design-icons/PlayCircle.vue';
 import FolderIcon from 'vue-material-design-icons/Folder.vue';
+import DocumentIcon from 'vue-material-design-icons/FileDocumentMultipleOutline.vue';
 import Star from 'vue-material-design-icons/Star.vue';
 import AlbumIcon from 'vue-material-design-icons/ImageAlbum.vue';
 import ArchiveIcon from 'vue-material-design-icons/PackageDown.vue';
@@ -100,6 +101,11 @@ export function navDefinition(config: IConfig): NavItem[] {
       name: 'videos',
       icon: markRaw(VideoIcon),
       title: t('memories', 'Videos'),
+    },
+    {
+      name: 'documents',
+      icon: markRaw(DocumentIcon),
+      title: t('memories', 'Documents'),
     },
     {
       name: 'explore',

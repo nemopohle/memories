@@ -70,6 +70,7 @@ import FolderIcon from 'vue-material-design-icons/Folder.vue';
 import StarIcon from 'vue-material-design-icons/Star.vue';
 import VideoIcon from 'vue-material-design-icons/PlayCircle.vue';
 import PanoramaIcon from 'vue-material-design-icons/PanoramaVariant.vue';
+import DocumentIcon from 'vue-material-design-icons/FileDocumentMultipleOutline.vue';
 import ArchiveIcon from 'vue-material-design-icons/PackageDown.vue';
 import TrashIcon from 'vue-material-design-icons/Delete.vue';
 import CalendarIcon from 'vue-material-design-icons/Calendar.vue';
@@ -140,6 +141,11 @@ const categories = ref([
     name: t('memories', 'Videos'),
     icon: markRaw(VideoIcon),
     link: '/videos',
+  },
+  {
+    name: t('memories', 'Documents'),
+    icon: markRaw(DocumentIcon),
+    link: '/documents',
   },
   {
     name: t('memories', 'Panoramas'),
