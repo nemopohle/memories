@@ -114,7 +114,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, markRaw, onBeforeMount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeMount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { defineAsyncComponent } from 'vue';
 
@@ -155,26 +155,9 @@ import { config, configStatus, hasVersionChanged } from '@services/user-config';
 import { windowDims } from '@services/viewport';
 import { getPlayableVideoCodecs } from '@services/video/codec';
 
-import ImageMultiple from 'vue-material-design-icons/ImageMultiple.vue';
-import FolderIcon from 'vue-material-design-icons/Folder.vue';
-import Star from 'vue-material-design-icons/Star.vue';
-import AlbumIcon from 'vue-material-design-icons/ImageAlbum.vue';
-import ArchiveIcon from 'vue-material-design-icons/PackageDown.vue';
-import TrashIcon from 'vue-material-design-icons/Delete.vue';
-import CalendarIcon from 'vue-material-design-icons/Calendar.vue';
-import PeopleIcon from 'vue-material-design-icons/AccountBoxMultiple.vue';
-import MarkerIcon from 'vue-material-design-icons/MapMarker.vue';
-import TagsIcon from 'vue-material-design-icons/Tag.vue';
-import MapIcon from 'vue-material-design-icons/Map.vue';
 import CogIcon from 'vue-material-design-icons/Cog.vue';
-import SearchIcon from 'vue-material-design-icons/Magnify.vue';
 
-type NavItem = {
-  name: string;
-  title: string;
-  icon: any;
-  if?: any;
-};
+import { getNavItems, type NavItem } from '@services/nav';
 
 defineOptions({
   name: 'App',
@@ -199,40 +182,12 @@ const native = computed((): boolean => {
   return nativex.has();
 });
 
-const recognize = computed((): string | false => {
-  if (!config.recognize_enabled) {
-    return false;
-  }
-
-  if (config.facerecognition_installed) {
-    return t('memories', 'People (Recognize)');
-  }
-
-  return t('memories', 'People');
-});
-
-const facerecognition = computed((): string | false => {
-  if (!config.facerecognition_installed) {
-    return false;
-  }
-
-  if (config.recognize_enabled) {
-    return t('memories', 'People (Face Recognition)');
-  }
-
-  return t('memories', 'People');
-});
-
 const isFirstStart = computed((): boolean => {
   return !!uid && config.timeline_path === '_empty_' && !routeIs.Public && !route.query.noinit;
 });
 
 const isConfigUnknown = computed((): boolean => {
   return config.timeline_path === '_unknown_';
-});
-
-const showAlbums = computed((): boolean => {
-  return config.albums_enabled;
 });
 
 const showNavigation = computed((): boolean => {
@@ -318,6 +273,8 @@ function isNavActive(name: string): boolean {
       return routeIs.Recognize;
     case 'facerecognition-list':
       return routeIs.FaceRecognition;
+    case 'xmpfaces-list':
+      return routeIs.XmpFaces;
     case 'places-list':
       return routeIs.Places;
     case 'tags-list':
@@ -328,80 +285,7 @@ function isNavActive(name: string): boolean {
 }
 
 function refreshNav() {
-  const items = [
-    {
-      name: 'timeline',
-      icon: markRaw(ImageMultiple),
-      title: t('memories', 'Timeline'),
-    },
-    {
-      name: 'explore',
-      icon: markRaw(SearchIcon),
-      title: t('memories', 'Explore'),
-    },
-    {
-      name: 'folders',
-      icon: markRaw(FolderIcon),
-      title: t('memories', 'Folders'),
-    },
-    {
-      name: 'favorites',
-      icon: markRaw(Star),
-      title: t('memories', 'Favorites'),
-    },
-    {
-      name: 'albums-list',
-      icon: markRaw(AlbumIcon),
-      title: t('memories', 'Albums'),
-      if: showAlbums.value,
-    },
-    {
-      name: 'recognize-list',
-      icon: markRaw(PeopleIcon),
-      title: recognize.value || '',
-      if: recognize.value,
-    },
-    {
-      name: 'facerecognition-list',
-      icon: markRaw(PeopleIcon),
-      title: facerecognition.value || '',
-      if: facerecognition.value,
-    },
-    {
-      name: 'archive',
-      icon: markRaw(ArchiveIcon),
-      title: t('memories', 'Archive'),
-    },
-    {
-      name: 'thisday',
-      icon: markRaw(CalendarIcon),
-      title: t('memories', 'On this day'),
-    },
-    {
-      name: 'places-list',
-      icon: markRaw(MarkerIcon),
-      title: t('memories', 'Places'),
-      if: config.places_gis > 0,
-    },
-    {
-      name: 'map',
-      icon: markRaw(MapIcon),
-      title: t('memories', 'Map'),
-    },
-    {
-      name: 'tags-list',
-      icon: markRaw(TagsIcon),
-      title: t('memories', 'Tags'),
-      if: config.systemtags_enabled,
-    },
-    {
-      name: 'trash',
-      icon: markRaw(TrashIcon),
-      title: t('memories', 'Trash'),
-    },
-  ];
-
-  navItems.value = items.filter((item) => item.if === undefined || Boolean(item.if));
+  navItems.value = getNavItems(config);
 }
 
 function linkClick() {

@@ -117,7 +117,12 @@
       <br />
       <br />
 
-      {{ t('memories', 'The file stays the source of truth: rename or remove a person in your photo manager, and the change is applied the next time the file is indexed.') }}
+      {{
+        t(
+          'memories',
+          'The file stays the source of truth: rename or remove a person in your photo manager, and the change is applied the next time the file is indexed.',
+        )
+      }}
 
       <NcCheckboxRadioSwitch
         v-model="systemConfig['memories.xmp_faces.enabled']"
@@ -127,7 +132,12 @@
       </NcCheckboxRadioSwitch>
 
       <template v-if="systemConfig['memories.xmp_faces.enabled']">
-        {{ t('memories', 'Files already indexed are not read again automatically. To import people from your existing photos, run:') }}
+        {{
+          t(
+            'memories',
+            'Files already indexed are not read again automatically. To import people from your existing photos, run:',
+          )
+        }}
         <br />
         <code>occ memories:index --force</code>
 
