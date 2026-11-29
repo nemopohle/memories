@@ -20,6 +20,7 @@ export type RouteId =
   | 'Favorites'
   | 'Videos'
   | 'Documents'
+  | 'Genealogy'
   | 'Albums'
   | 'Archive'
   | 'ThisDay'
@@ -68,6 +69,15 @@ export const routes: { [key in RouteId]: RouteConfig } = {
     component: Documents,
     name: 'documents',
     props: (route: Route) => ({ rootTitle: t('memories', 'Documents') }),
+  },
+
+  Genealogy: {
+    path: '/genealogy',
+    // Loaded on demand: the family tree brings its own views along and only
+    // a few installations switch it on, so it stays out of the main bundle.
+    component: () => import('@components/genealogy/Genealogy.vue'),
+    name: 'genealogy',
+    props: (route: Route) => ({ rootTitle: t('memories', 'Family tree') }),
   },
 
   Albums: {

@@ -92,6 +92,7 @@ final class OtherController extends GenericApiController
                 'systemtags_enabled' => Util::tagsIsEnabled(),
                 'albums_enabled' => Util::albumsIsEnabled(),
                 'xmpfaces_enabled' => (bool) SystemConfig::get('memories.xmp_faces.enabled'),
+                'genealogy_enabled' => (bool) SystemConfig::get('memories.genealogy.enabled'),
                 'recognize_installed' => Util::recognizeIsInstalled(),
                 'recognize_enabled' => Util::recognizeIsEnabled(),
                 'facerecognition_installed' => Util::facerecognitionIsInstalled(),

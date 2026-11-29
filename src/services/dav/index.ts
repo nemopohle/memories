@@ -5,6 +5,7 @@ export * from './clusters';
 export * from './documents';
 export * from './download';
 export * from './face';
+export * from './genealogy';
 export * from './favorites';
 export * from './onthisday';
 export * from './tags';

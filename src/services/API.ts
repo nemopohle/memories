@@ -95,6 +95,62 @@ export class API {
     return gen(`${BASE}/documents/list`);
   }
 
+  static GENEALOGY_ARCHIVES() {
+    return gen(`${BASE}/genealogy/archives`);
+  }
+
+  static GENEALOGY_TREES() {
+    return gen(`${BASE}/genealogy/trees`);
+  }
+
+  static GENEALOGY_TREE(id: number) {
+    return gen(`${BASE}/genealogy/trees/{id}`, { id });
+  }
+
+  static GENEALOGY_GRAPH(id: number) {
+    return gen(`${BASE}/genealogy/trees/{id}/graph`, { id });
+  }
+
+  static GENEALOGY_PEOPLE(id: number) {
+    return gen(`${BASE}/genealogy/trees/{id}/people`, { id });
+  }
+
+  static GENEALOGY_IMPORTS(id: number) {
+    return gen(`${BASE}/genealogy/trees/{id}/imports`, { id });
+  }
+
+  static GENEALOGY_CONFLICTS(id: number) {
+    return gen(`${BASE}/genealogy/trees/{id}/conflicts`, { id });
+  }
+
+  static GENEALOGY_IMPORT(id: number) {
+    return gen(`${BASE}/genealogy/trees/{id}/import`, { id });
+  }
+
+  static GENEALOGY_IMPORT_APPLY(id: number) {
+    return gen(`${BASE}/genealogy/imports/{id}/apply`, { id });
+  }
+
+  static GENEALOGY_IMPORT_CANCEL(id: number) {
+    return gen(`${BASE}/genealogy/imports/{id}/cancel`, { id });
+  }
+
+  static GENEALOGY_PERSON(id: number) {
+    return gen(`${BASE}/genealogy/people/{id}`, { id });
+  }
+
+  static GENEALOGY_MAPPING(id: number) {
+    return gen(`${BASE}/genealogy/people/{id}/mapping`, { id });
+  }
+
+  static GENEALOGY_MEMORIES_PEOPLE() {
+    return gen(`${BASE}/genealogy/memories-people`);
+  }
+
+  static GENEALOGY_RESOLVE(id: number) {
+    return gen(`${BASE}/genealogy/conflicts/{id}/resolve`, { id });
+  }
+
   static ALBUM_LIST() {
     return gen(`${BASE}/clusters/albums`);
   }

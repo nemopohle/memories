@@ -12,6 +12,7 @@ declare module '@typings' {
     systemtags_enabled: boolean;
     albums_enabled: boolean;
     xmpfaces_enabled: boolean;
+    genealogy_enabled: boolean;
     recognize_installed: boolean;
     recognize_enabled: boolean;
     facerecognition_installed: boolean;

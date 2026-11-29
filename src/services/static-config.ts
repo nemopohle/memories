@@ -124,6 +124,7 @@ class StaticConfig {
       systemtags_enabled: false,
       albums_enabled: false,
       xmpfaces_enabled: false,
+      genealogy_enabled: false,
       recognize_installed: false,
       recognize_enabled: false,
       facerecognition_installed: false,

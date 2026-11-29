@@ -68,3 +68,34 @@ Options:
 !!! warning "Updates to files"
 
     This command will modify the files in the user's data directory. Make sure you have a backup!
+
+## `occ memories:genealogy:inspect`
+
+Report what is inside a GEDCOM file: how many people it holds, how complete
+their dates are, which vendor tags it uses and whether it carries any stable
+per-person identifiers.
+
+Pass an older export of the same tree as a second argument and it also measures
+how far the cross references of the two agree, and reports what an update would
+do. See [Family trees](genealogy.md).
+
+```
+Usage:
+  memories:genealogy:inspect <file> [<previous>]
+```
+
+## `occ memories:genealogy:import`
+
+Import or update a family tree from a GEDCOM file. The web interface does the
+same thing; this is easier for a very large export, and `--dry-run` reports the
+changes without writing anything.
+
+```
+Usage:
+  memories:genealogy:import [options] [--] [<file>]
+
+Options:
+  -t, --tree=TREE       Id of the tree to import into
+  -d, --dry-run         Only report what would change
+  -l, --list-trees      List the trees and their ids
+```
