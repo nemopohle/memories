@@ -30,6 +30,7 @@ import FileSupport from './sections/FileSupport.vue';
 import Viewer from './sections/ViewerAdmin.vue';
 import Performance from './sections/Performance.vue';
 import Apps from './sections/Apps.vue';
+import Genealogy from './sections/Genealogy.vue';
 import Places from './sections/Places.vue';
 import Video from './sections/Video.vue';
 import VideoTranscoder from './sections/VideoTranscoder.vue';
@@ -51,6 +52,7 @@ const components = [
   markRaw(Viewer),
   markRaw(Performance),
   markRaw(Apps),
+  markRaw(Genealogy),
   markRaw(Places),
   markRaw(Video),
   markRaw(VideoTranscoder),

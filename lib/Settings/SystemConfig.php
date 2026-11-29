@@ -55,6 +55,10 @@ final class SystemConfig
         // that existing installations are unaffected until it is turned on.
         'memories.xmp_faces.enabled' => false,
 
+        // Show the family tree view and its API. Off by default so that
+        // existing installations are unaffected until it is turned on.
+        'memories.genealogy.enabled' => false,
+
         // Name of the folder that holds historical documents (diary pages,
         // postcards, letters, certificates, scans). Anything below a folder
         // with this name inside a timeline path is shown in the Documents

@@ -18,6 +18,7 @@ return [
         ['name' => 'Page#favorites', 'url' => '/favorites', 'verb' => 'GET'],
         ['name' => 'Page#videos', 'url' => '/videos', 'verb' => 'GET'],
         ['name' => 'Page#documents', 'url' => '/documents', 'verb' => 'GET'],
+        ['name' => 'Page#genealogy', 'url' => '/genealogy', 'verb' => 'GET'],
         ['name' => 'Page#archive', 'url' => '/archive', 'verb' => 'GET'],
         ['name' => 'Page#trash', 'url' => '/trash', 'verb' => 'GET'],
         ['name' => 'Page#thisday', 'url' => '/thisday', 'verb' => 'GET'],
@@ -51,6 +52,27 @@ return [
 
         ['name' => 'Documents#categories', 'url' => '/api/documents/categories', 'verb' => 'GET'],
         ['name' => 'Documents#list', 'url' => '/api/documents/list', 'verb' => 'GET'],
+
+
+        // Family trees. Every one of these checks on the server whether the
+        // user may reach the archive folder the tree belongs to.
+        ['name' => 'Genealogy#archives', 'url' => '/api/genealogy/archives', 'verb' => 'GET'],
+        ['name' => 'Genealogy#memoriesPeople', 'url' => '/api/genealogy/memories-people', 'verb' => 'GET'],
+        ['name' => 'Genealogy#trees', 'url' => '/api/genealogy/trees', 'verb' => 'GET'],
+        ['name' => 'Genealogy#createTree', 'url' => '/api/genealogy/trees', 'verb' => 'POST'],
+        ['name' => 'Genealogy#updateTree', 'url' => '/api/genealogy/trees/{id}', 'verb' => 'PATCH'],
+        ['name' => 'Genealogy#deleteTree', 'url' => '/api/genealogy/trees/{id}', 'verb' => 'DELETE'],
+        ['name' => 'Genealogy#graph', 'url' => '/api/genealogy/trees/{id}/graph', 'verb' => 'GET'],
+        ['name' => 'Genealogy#people', 'url' => '/api/genealogy/trees/{id}/people', 'verb' => 'GET'],
+        ['name' => 'Genealogy#imports', 'url' => '/api/genealogy/trees/{id}/imports', 'verb' => 'GET'],
+        ['name' => 'Genealogy#conflicts', 'url' => '/api/genealogy/trees/{id}/conflicts', 'verb' => 'GET'],
+        ['name' => 'Genealogy#import', 'url' => '/api/genealogy/trees/{id}/import', 'verb' => 'POST'],
+        ['name' => 'Genealogy#applyImport', 'url' => '/api/genealogy/imports/{id}/apply', 'verb' => 'POST'],
+        ['name' => 'Genealogy#cancelImport', 'url' => '/api/genealogy/imports/{id}/cancel', 'verb' => 'POST'],
+        ['name' => 'Genealogy#person', 'url' => '/api/genealogy/people/{id}', 'verb' => 'GET'],
+        ['name' => 'Genealogy#setMapping', 'url' => '/api/genealogy/people/{id}/mapping', 'verb' => 'PUT'],
+        ['name' => 'Genealogy#deleteMapping', 'url' => '/api/genealogy/people/{id}/mapping', 'verb' => 'DELETE'],
+        ['name' => 'Genealogy#resolveConflict', 'url' => '/api/genealogy/conflicts/{id}/resolve', 'verb' => 'POST'],
 
         ['name' => 'Clusters#list', 'url' => '/api/clusters/{backend}', 'verb' => 'GET'],
         ['name' => 'Clusters#preview', 'url' => '/api/clusters/{backend}/preview', 'verb' => 'GET'],

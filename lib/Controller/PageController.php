@@ -62,7 +62,7 @@ final class PageController extends Controller
             // e.g. PDFs through files_pdfviewer, as an overlay on the page.
             // The class only exists while the app is enabled.
             if ($this->systemConfig->viewerIsEnabled()) {
-                /** @psalm-suppress UndefinedClass */
+                /** @psalm-suppress UndefinedClass, InvalidArgument */
                 $this->eventDispatcher->dispatchTyped(new \OCA\Viewer\Event\LoadViewer());
             }
         }
@@ -87,6 +87,13 @@ final class PageController extends Controller
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function documents(): Response
+    {
+        return $this->main();
+    }
+
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function genealogy(): Response
     {
         return $this->main();
     }

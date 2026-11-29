@@ -39,6 +39,9 @@ export function routeIs(route: RouteLocation) {
     get Documents(): boolean {
       return isName(route, routes.Documents.name);
     },
+    get Genealogy(): boolean {
+      return isName(route, routes.Genealogy.name);
+    },
     get Panoramas(): boolean {
       return isName(route, routes.Panoramas.name);
     },

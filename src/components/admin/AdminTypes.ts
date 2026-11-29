@@ -7,6 +7,7 @@ export type ISystemConfig = {
   'memories.index.mode': string;
   'memories.index.path': string;
   'memories.xmp_faces.enabled': boolean;
+  'memories.genealogy.enabled': boolean;
   'memories.index.folder.blocklist': string[];
   'memories.index.mime.blocklist': string[];
 

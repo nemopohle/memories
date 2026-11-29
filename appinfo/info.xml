@@ -52,6 +52,8 @@ Memories is a *batteries-included* photo management solution for Nextcloud with 
         <command>OCA\Memories\Command\Index</command>
         <command>OCA\Memories\Command\PlacesSetup</command>
         <command>OCA\Memories\Command\MigrateGoogleTakeout</command>
+        <command>OCA\Memories\Command\GenealogyInspect</command>
+        <command>OCA\Memories\Command\GenealogyImport</command>
     </commands>
     <settings>
         <admin>OCA\Memories\Settings\Admin</admin>

@@ -115,6 +115,7 @@ final class OtherController extends ApiController
                 'systemtags_enabled' => $this->systemConfig->tagsIsEnabled(),
                 'albums_enabled' => $this->systemConfig->albumsIsEnabled(),
                 'xmpfaces_enabled' => (bool) $this->systemConfig->get('memories.xmp_faces.enabled'),
+                'genealogy_enabled' => (bool) $this->systemConfig->get('memories.genealogy.enabled'),
                 'recognize_installed' => $this->systemConfig->recognizeIsInstalled(),
                 'recognize_enabled' => $this->systemConfig->recognizeIsEnabled(),
                 'facerecognition_installed' => $this->systemConfig->facerecognitionIsInstalled(),

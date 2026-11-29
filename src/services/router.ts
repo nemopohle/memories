@@ -42,6 +42,15 @@ export const routes = {
     props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'Documents') }),
   },
 
+  Genealogy: {
+    path: '/genealogy',
+    // Loaded on demand: the family tree brings its own views along and only
+    // a few installations switch it on, so it stays out of the main bundle.
+    component: () => import('@components/genealogy/Genealogy.vue'),
+    name: 'genealogy',
+    props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'Family tree') }),
+  },
+
   Panoramas: {
     path: '/panoramas',
     component: () => import('@components/Timeline.vue'),

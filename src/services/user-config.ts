@@ -165,6 +165,7 @@ function loadCached(): IConfig {
     facerecognition_installed: false,
     facerecognition_enabled: false,
     xmpfaces_enabled: false,
+    genealogy_enabled: false,
     lens_enabled: false,
     preview_generator_enabled: false,
     vips_enabled: false,
