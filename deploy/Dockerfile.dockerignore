@@ -1,0 +1,14 @@
+.git
+.omc
+.claude
+.devcontainer
+.vscode
+node_modules
+vendor
+js
+bin-ext
+docs
+e2e
+tests
+android
+go-vod

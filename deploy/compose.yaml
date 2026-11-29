@@ -1,0 +1,108 @@
+# familie.nemo.info: Nextcloud with this Memories fork, behind Traefik.
+# Runs on the server from /opt/familycloud, see deploy/README.md.
+name: familycloud
+
+x-nextcloud-env: &nextcloud-env
+  POSTGRES_HOST: db
+  POSTGRES_DB: ${POSTGRES_DB}
+  POSTGRES_USER: ${POSTGRES_USER}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+  REDIS_HOST: redis
+  TZ: ${TZ}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${TZ}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: familycloud-app:latest
+    restart: unless-stopped
+    environment:
+      <<: *nextcloud-env
+      NEXTCLOUD_TRUSTED_DOMAINS: ${NC_DOMAIN}
+      OVERWRITEHOST: ${NC_DOMAIN}
+      OVERWRITEPROTOCOL: https
+      OVERWRITECLIURL: https://${NC_DOMAIN}
+      APACHE_DISABLE_REWRITE_IP: "1"
+      TRUSTED_PROXIES: "172.16.0.0/12"
+      APACHE_BODY_LIMIT: "0"
+    volumes:
+      - nextcloud_data:/var/www/html
+    networks:
+      - default
+      - proxy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.familycloud.rule=Host(`${NC_DOMAIN}`)
+      - traefik.http.routers.familycloud.entrypoints=websecure
+      - traefik.http.routers.familycloud.tls.certresolver=le
+      - traefik.http.routers.familycloud.middlewares=familycloud-hsts
+      - traefik.http.middlewares.familycloud-hsts.headers.stsseconds=31536000
+      - traefik.http.services.familycloud.loadbalancer.server.port=80
+    depends_on:
+      - db
+      - redis
+
+  cron:
+    image: familycloud-app:latest
+    restart: unless-stopped
+    entrypoint: /cron.sh
+    environment:
+      <<: *nextcloud-env
+    volumes:
+      - nextcloud_data:/var/www/html
+    depends_on:
+      - app
+
+  # SFTP access to the archivebot user's files, for scanners and uploads
+  sftp:
+    image: rclone/rclone:latest
+    restart: unless-stopped
+    ports:
+      - "2022:2022"
+    command:
+      - serve
+      - sftp
+      - "nextcloud:"
+      - --addr
+      - :2022
+      - --user
+      - ${SFTP_USER}
+      - --pass
+      - ${SFTP_PASS}
+      - --vfs-cache-mode
+      - writes
+      - --cache-dir
+      - /cache
+    volumes:
+      - /opt/familycloud/rclone/rclone.conf:/config/rclone/rclone.conf:ro
+      - rclone_cache:/cache
+    extra_hosts:
+      - "${NC_DOMAIN}:host-gateway"
+    depends_on:
+      - app
+
+volumes:
+  postgres_data:
+  nextcloud_data:
+  rclone_cache:
+
+networks:
+  proxy:
+    external: true
