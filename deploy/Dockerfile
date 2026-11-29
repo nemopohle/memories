@@ -38,6 +38,7 @@ RUN apt-get update \
 
 # Keep Apache small on this 4 GB server
 COPY deploy/apache-mpm.conf /etc/apache2/mods-available/mpm_prefork.conf
+COPY deploy/apache-keepalive.conf /etc/apache2/conf-enabled/zz-keepalive.conf
 
 # The app ships in the image and is copied into custom_apps on start,
 # because /var/www/html is a volume that would hide files baked in there.
