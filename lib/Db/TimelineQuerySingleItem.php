@@ -54,6 +54,40 @@ trait TimelineQuerySingleItem
         return $photo;
     }
 
+    /**
+     * Get the indexed dimensions of multiple files at once.
+     *
+     * Only the Memories index is read here (no filecache join), so files that
+     * were never indexed are simply absent from the result.
+     *
+     * @param int[] $fileIds
+     *
+     * @return array<int, array{w: int, h: int}> keyed by file ID
+     */
+    public function getDimensions(array $fileIds): array
+    {
+        $fileIds = array_values(array_unique(array_map('intval', $fileIds)));
+        if (!$fileIds) {
+            return [];
+        }
+
+        $query = $this->connection->getQueryBuilder();
+        $query->select('fileid', 'w', 'h')
+            ->from('memories')
+            ->where($query->expr()->in('fileid', $query->createNamedParameter($fileIds, IQueryBuilder::PARAM_INT_ARRAY)))
+        ;
+
+        $result = [];
+        foreach ($query->executeQuery()->fetchAllAssociative() as $row) {
+            $result[(int) $row['fileid']] = [
+                'w' => (int) $row['w'],
+                'h' => (int) $row['h'],
+            ];
+        }
+
+        return $result;
+    }
+
     public function getInfoById(int $id, bool $basic): array
     {
         $qb = $this->connection->getQueryBuilder();

@@ -55,6 +55,16 @@ final class SystemConfig
         // that existing installations are unaffected until it is turned on.
         'memories.xmp_faces.enabled' => false,
 
+        // Name of the folder that holds historical documents (diary pages,
+        // postcards, letters, certificates, scans). Anything below a folder
+        // with this name inside a timeline path is shown in the Documents
+        // view and excluded from the regular timeline.
+        'memories.documents.folder_name' => 'Dokumente',
+
+        // MIME types shown in the Documents view. A value containing '%' is
+        // matched with LIKE, so 'image/%' works to widen this list.
+        'memories.documents.mimetypes' => ['application/pdf', 'image/jpeg'],
+
         // Places database type identifier
         'memories.gis_type' => -1,
 
@@ -425,6 +435,17 @@ final class SystemConfig
     public function previewGeneratorIsEnabled(): bool
     {
         return $this->appManager->isEnabledForUser('previewgenerator');
+    }
+
+    /**
+     * Check if the Nextcloud viewer is enabled for this user.
+     *
+     * Memories has its own viewer for photos and videos; the Nextcloud one
+     * is used for documents it cannot show itself, such as PDFs.
+     */
+    public function viewerIsEnabled(): bool
+    {
+        return $this->appManager->isEnabledForUser('viewer');
     }
 
     /**

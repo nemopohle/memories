@@ -57,6 +57,14 @@ final class PageController extends Controller
         // Check if requested from native app
         if (!Util::callerIsNative()) {
             $this->eventDispatcher->dispatchTyped(new LoadSidebar());
+
+            // The Nextcloud viewer shows documents Memories has no viewer for,
+            // e.g. PDFs through files_pdfviewer, as an overlay on the page.
+            // The class only exists while the app is enabled.
+            if ($this->systemConfig->viewerIsEnabled()) {
+                /** @psalm-suppress UndefinedClass */
+                $this->eventDispatcher->dispatchTyped(new \OCA\Viewer\Event\LoadViewer());
+            }
         }
 
         return $response;
@@ -72,6 +80,13 @@ final class PageController extends Controller
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function favorites(): Response
+    {
+        return $this->main();
+    }
+
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function documents(): Response
     {
         return $this->main();
     }
