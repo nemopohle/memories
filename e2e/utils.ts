@@ -188,6 +188,23 @@ export class DavClient {
     );
   }
 
+  // Upload raw content to the given user file path using WebDAV PUT.
+  async put(filePath: string, content: string | Buffer, contentType?: string): Promise<void> {
+    const cleanPath = DavClient.encodeDavPath(`files/${username}/${filePath.replace(/^\/+/, '')}`);
+
+    const res = await this.request.fetch(`${baseUrl}/remote.php/dav/${cleanPath}`, {
+      method: 'PUT',
+      headers: {
+        ...e2eHeaders(),
+        ...(contentType ? { 'Content-Type': contentType } : {}),
+      },
+      data: content,
+    });
+    if (!res.ok()) {
+      throw new Error(`put PUT failed for ${filePath} (${cleanPath}): ${res.status()} ${res.statusText()}`);
+    }
+  }
+
   // Delete a file or folder by user file path using WebDAV DELETE.
   async deleteFile(targetPath: string, ignoreMissing: boolean = false): Promise<void> {
     await this.del(`files/${username}/${targetPath.replace(/^\/+/, '')}`, ignoreMissing);
