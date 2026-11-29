@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Db;
 
+use OCA\Memories\Service\Documents;
 use OCP\Files\FileInfo;
 
 final class TimelineRoot
@@ -50,6 +51,14 @@ final class TimelineRoot
                 // Ignore hidden mounts or any mounts in hidden folders
                 // (any edge cases/exceptions here?)
                 if (str_contains($path, '/.')) {
+                    continue;
+                }
+
+                // Ignore mounts inside document folders. Without this a team
+                // folder mounted below e.g. "Kernfamilie/Dokumente" would
+                // become a top folder of its own and its scans would reappear
+                // in the timeline, even though the CTE excludes the subtree.
+                if (Documents::isInDocumentFolder($path)) {
                     continue;
                 }
 

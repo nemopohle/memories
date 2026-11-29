@@ -24,11 +24,13 @@ trait TimelineQueryCTE
 
         // Add WITH clause if needed
         if (str_contains($sql, 'cte_folders')) {
+            $documents = CTEParams::isExcludeDocuments($query);
             $CTE_SQL = CTEParams::isFoldersArchive($query)
-                ? $this->CTE_FOLDERS_ARCHIVE()
+                ? $this->CTE_FOLDERS_ARCHIVE($documents)
                 : $this->CTE_FOLDERS(
                     CTEParams::isIncludeHidden($query),
                     CTEParams::getBlocklistCount($query),
+                    $documents,
                 );
             $sql = $CTE_SQL.' '.$sql;
         } elseif (str_contains($sql, 'cte_file_parents')) {
@@ -61,13 +63,15 @@ trait TimelineQueryCTE
      * CTE to get all files recursively in the given top folders
      * :topFolderIds - The top folders to get files from.
      * :fnBlocklistN - File or folder name LIKE patterns to prune.
+     * :documentsFolder - Name of the Documents folder to prune (if $documents).
      *
      * @param bool $hidden         Whether to include files in hidden folders
      *                             If the top folder is hidden, the files in it will still be returned
      *                             Hidden files are marked as such in the "hidden" field
      * @param int  $blocklistCount Number of blocklist patterns
+     * @param bool $documents      Whether to prune Documents folders
      */
-    protected function CTE_FOLDERS_ALL(bool $hidden, int $blocklistCount): string
+    protected function CTE_FOLDERS_ALL(bool $hidden, int $blocklistCount, bool $documents = false): string
     {
         $provider = $this->connection->getDatabaseProvider();
 
@@ -90,6 +94,14 @@ trait TimelineQueryCTE
 
         // Blocklisted names prune the whole subtree
         $CLS_BLOCKLIST = $this->blocklistClause($blocklistCount, 'f');
+
+        // Never descend into document folders (e.g. "Kernfamilie/Dokumente").
+        // Scanned letters and postcards are regular JPEGs and stay in the
+        // index for the Documents view, but they must not show up in the
+        // timeline; excluding the subtree here keeps them out of every
+        // recursive timeline query (timeline, folders, map, archive) at once.
+        // Bound through CTEParams::setExcludeDocuments, which indexing skips.
+        $CLS_DOCUMENTS = $documents ? 'f.name <> :documentsFolder' : '1 = 1';
 
         // On MySQL or MariaDB, provide the hint to use the index
         // The index is not used sometimes since the table is unbalanced
@@ -119,7 +131,8 @@ trait TimelineQueryCTE
                 ON (
                     f.parent = c.fileid AND
                     f.mimetype = ({$FOLDER_MIME_QUERY}) AND
-                    ({$CLS_HIDDEN_JOIN})
+                    ({$CLS_HIDDEN_JOIN}) AND
+                    ({$CLS_DOCUMENTS})
                 )
             WHERE (
                 ({$CLS_NOMEDIA}) AND
@@ -133,8 +146,9 @@ trait TimelineQueryCTE
      *
      * @param bool $hidden         Whether to include files in hidden folders
      * @param int  $blocklistCount Number of blocklist patterns
+     * @param bool $documents      Whether to prune Documents folders
      */
-    protected function CTE_FOLDERS(bool $hidden, int $blocklistCount): string
+    protected function CTE_FOLDERS(bool $hidden, int $blocklistCount, bool $documents = false): string
     {
         $CLS_HIDDEN = $hidden ? 'MIN(hidden)' : '0';
 
@@ -147,13 +161,15 @@ trait TimelineQueryCTE
                 fileid
         )";
 
-        return self::bundleCTEs([$this->CTE_FOLDERS_ALL($hidden, $blocklistCount), $cte]);
+        return self::bundleCTEs([$this->CTE_FOLDERS_ALL($hidden, $blocklistCount, $documents), $cte]);
     }
 
     /**
      * CTE to get all archive folders recursively in the given top folders.
+     *
+     * @param bool $documents Whether to prune Documents folders
      */
-    protected function CTE_FOLDERS_ARCHIVE(): string
+    protected function CTE_FOLDERS_ARCHIVE(bool $documents = false): string
     {
         $cte = "*PREFIX*cte_folders(fileid) AS (
             SELECT
@@ -179,7 +195,7 @@ trait TimelineQueryCTE
                 )
         )";
 
-        return self::bundleCTEs([$this->CTE_FOLDERS_ALL(true, 0), $cte]);
+        return self::bundleCTEs([$this->CTE_FOLDERS_ALL(true, 0, $documents), $cte]);
     }
 
     /**

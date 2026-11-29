@@ -6,6 +6,7 @@ namespace OCA\Memories\Db;
 
 use OCA\Memories\ClustersBackend;
 use OCA\Memories\Exceptions;
+use OCA\Memories\Service\Documents;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 
 /**
@@ -248,6 +249,7 @@ trait TimelineQueryDays
             CTEParams::setTopFolderIds($query, $root->getIds());
             CTEParams::setFoldersArchive($query, $archive);
             CTEParams::setIncludeHidden($query, $hidden);
+            CTEParams::setExcludeDocuments($query, Documents::folderName());
 
             // Subquery to test parent folder
             $sq = $query->getConnection()->getQueryBuilder();

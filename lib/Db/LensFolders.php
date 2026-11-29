@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\Memories\Db;
 
 use OCA\Memories\AppInfo\Application;
+use OCA\Memories\Service\Documents;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IAppConfig;
 use OCP\IDBConnection;
@@ -41,6 +42,7 @@ final class LensFolders
         $query = $this->connection->getQueryBuilder();
         $query->select('cte_f.fileid')->from('cte_folders', 'cte_f');
         CTEParams::setTopFolderIds($query, $topFolderIds);
+        CTEParams::setExcludeDocuments($query, Documents::folderName());
 
         $ids = $this->tq->executeQueryWithCTEs($query)->fetchFirstColumn();
 

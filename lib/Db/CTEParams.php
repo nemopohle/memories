@@ -12,6 +12,7 @@ final class CTEParams
     private const FOLDERS_ARCHIVE = 'cteFoldersArchive';
     private const INCLUDE_HIDDEN = 'cteIncludeHidden';
     private const FILE_ID = 'cteFileId';
+    private const DOCUMENTS_FOLDER = 'documentsFolder';
 
     private const BLOCKLIST = 'fnBlocklist';
     private const BLOCKLIST_COUNT = 'fnBlocklistCount';
@@ -45,6 +46,20 @@ final class CTEParams
     public static function isIncludeHidden(IQueryBuilder $query): bool
     {
         return \array_key_exists(self::INCLUDE_HIDDEN, $query->getParameters());
+    }
+
+    /**
+     * Prune folders with this name (the Documents folder) from the CTE.
+     * Indexing does not set this, so documents stay in the index.
+     */
+    public static function setExcludeDocuments(IQueryBuilder &$query, string $folderName): void
+    {
+        $query->setParameter(self::DOCUMENTS_FOLDER, $folderName, IQueryBuilder::PARAM_STR);
+    }
+
+    public static function isExcludeDocuments(IQueryBuilder $query): bool
+    {
+        return \array_key_exists(self::DOCUMENTS_FOLDER, $query->getParameters());
     }
 
     public static function setFileId(IQueryBuilder &$query, int $id): void
