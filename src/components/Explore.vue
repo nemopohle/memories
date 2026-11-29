@@ -22,6 +22,14 @@
         :circle="true"
       />
       <ClusterHList
+        v-if="xmpfaces?.length"
+        state-key="xmpfaces"
+        :title="xmpfacesTitle"
+        link="/xmpfaces"
+        :clusters="xmpfaces"
+        :circle="true"
+      />
+      <ClusterHList
         v-if="places?.length"
         state-key="places"
         :title="t('memories', 'Places')"
@@ -51,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, useTemplateRef, reactive, onMounted, markRaw, watch } from 'vue';
+import { ref, computed, useTemplateRef, reactive, onMounted, markRaw, watch } from 'vue';
 import type { Component } from 'vue';
 
 import Searchbar from '@components/header/Searchbar.vue';
@@ -93,17 +101,26 @@ const abort = useAbort();
 
 const recognize = ref<ICluster[] | null>(null);
 const facerecognition = ref<ICluster[] | null>(null);
+const xmpfaces = ref<ICluster[] | null>(null);
 const places = ref<ICluster[] | null>(null);
 const tags = ref<ICluster[] | null>(null);
 
 useRouteState({
-  state: { recognize, facerecognition, places, tags },
+  state: { recognize, facerecognition, xmpfaces, places, tags },
   scroll: { containerRef },
 });
+
+// Disambiguate when another people view is present, as the sidebar does
+const xmpfacesTitle = computed(() =>
+  config.recognize_enabled || config.facerecognition_enabled
+    ? t('memories', 'People (Metadata)')
+    : t('memories', 'People'),
+);
 
 const loaded = reactive({
   recognize: false,
   facerecognition: false,
+  xmpfaces: false,
   places: false,
   tags: false,
 });
@@ -180,6 +197,10 @@ async function getFaceRecognition(signal: AbortSignal) {
   facerecognition.value = await dav.getFaceList('facerecognition', { signal });
 }
 
+async function getXmpFaces(signal: AbortSignal) {
+  xmpfaces.value = await dav.getFaceList('xmpfaces', { signal });
+}
+
 async function getPlaces(signal: AbortSignal) {
   places.value = await dav.getPlaces({ signal });
 }
@@ -203,6 +224,14 @@ function maybeLoad() {
       facerecognition.value = dav.getPlaceholderClusters(10);
     }
     load(getFaceRecognition);
+  }
+
+  if (config.xmpfaces_enabled && !loaded.xmpfaces) {
+    loaded.xmpfaces = true;
+    if (xmpfaces.value === null) {
+      xmpfaces.value = dav.getPlaceholderClusters(10);
+    }
+    load(getXmpFaces);
   }
 
   if (config.places_gis > 0 && !loaded.places) {

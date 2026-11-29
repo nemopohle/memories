@@ -6,7 +6,7 @@ declare module '@typings' {
     name: string;
   }
 
-  export type ClusterTypes = 'tags' | 'albums' | 'places' | 'recognize' | 'facerecognition' | 'plus' | 'placeholder';
+  export type ClusterTypes = 'tags' | 'albums' | 'places' | 'recognize' | 'facerecognition' | 'xmpfaces' | 'plus' | 'placeholder';
 
   export interface ICluster {
     /** A unique identifier for the cluster */

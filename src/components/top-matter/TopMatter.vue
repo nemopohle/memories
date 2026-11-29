@@ -56,6 +56,8 @@ const currentmatter = computed(() => {
     case routes.Recognize.name:
     case routes.FaceRecognitionList.name:
     case routes.FaceRecognition.name:
+    case routes.XmpFacesList.name:
+    case routes.XmpFaces.name:
       return markRaw(FaceTopMatter);
     default:
       return null;

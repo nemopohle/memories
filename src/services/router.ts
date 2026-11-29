@@ -105,6 +105,20 @@ export const routes = {
     props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'People') }),
   },
 
+  XmpFacesList: {
+    path: '/xmpfaces',
+    component: () => import('@components/ClusterView.vue'),
+    name: 'xmpfaces-list',
+    props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'People') }),
+  },
+
+  XmpFaces: {
+    path: '/xmpfaces/:user/:name',
+    component: () => import('@components/Timeline.vue'),
+    name: 'xmpfaces',
+    props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'People') }),
+  },
+
   PlacesList: {
     path: '/places',
     component: () => import('@components/ClusterView.vue'),

@@ -1,6 +1,14 @@
 OC.L10N.register(
     "memories",
     {
+    "People (Metadata)" : "Personen (Metadaten)",
+    "People from file metadata" : "Personen aus Dateimetadaten",
+    "Software such as digiKam, Lightroom or Picasa can tag people directly inside the image file. Memories reads these tags while indexing and shows the people under People, so an existing library keeps its names without any face detection." : "Programme wie digiKam, Lightroom oder Picasa können Personen direkt in der Bilddatei vermerken. Memories liest diese Angaben beim Indexieren aus und zeigt die Personen unter „Personen“ an – eine vorhandene Sammlung behält so ihre Namen, ganz ohne Gesichtserkennung.",
+    "This needs no additional app and no machine learning. Indexing stays about as fast as before, since the tags are read from metadata that is parsed anyway." : "Dafür werden weder eine zusätzliche App noch maschinelles Lernen benötigt. Das Indexieren bleibt etwa so schnell wie zuvor, da die Angaben aus ohnehin ausgelesenen Metadaten stammen.",
+    "The file stays the source of truth: rename or remove a person in your photo manager, and the change is applied the next time the file is indexed." : "Maßgeblich bleibt die Datei: Wird eine Person in der Fotoverwaltung umbenannt oder entfernt, greift die Änderung beim nächsten Indexieren der Datei.",
+    "Import people tagged in file metadata" : "Personen aus Dateimetadaten importieren",
+    "Files already indexed are not read again automatically. To import people from your existing photos, run:" : "Bereits indexierte Dateien werden nicht automatisch erneut gelesen. Um die Personen aus Ihren vorhandenen Fotos zu übernehmen, führen Sie aus:",
+    "Another face recognition app is enabled. Both sets of people are shown, each in its own view in the sidebar." : "Es ist eine weitere App zur Gesichtserkennung aktiv. Beide Personenbestände werden angezeigt, jeweils in einer eigenen Ansicht in der Seitenleiste.",
     "Shared Link" : "Geteilter Link",
     "Download" : "Herunterladen",
     "Memories" : "Memories",

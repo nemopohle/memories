@@ -8,7 +8,7 @@
     </NcActions>
 
     <div class="name">
-      <div :class="{ 'rename-hover': isReal }" @click="rename">
+      <div :class="{ 'rename-hover': isEditable }" @click="rename">
         {{ displayName }}
       </div>
     </div>
@@ -23,8 +23,8 @@
           </NcActionButton>
         </template>
 
-        <!-- real cluster -->
-        <template v-if="isReal">
+        <!-- real cluster, backed by an app that can be edited -->
+        <template v-if="isEditable">
           <NcActionButton :aria-label="t('memories', 'Rename person')" @click="rename" close-after-click>
             {{ t('memories', 'Rename person') }}
             <template #icon> <EditIcon :size="20" /> </template>
@@ -37,6 +37,14 @@
             {{ t('memories', 'Merge with different person') }}
             <template #icon> <MergeIcon :size="20" /> </template>
           </NcActionButton>
+          <NcActionButton :aria-label="t('memories', 'Remove person')" @click="deleteModal?.open()" close-after-click>
+            {{ t('memories', 'Remove person') }}
+            <template #icon> <DeleteIcon :size="20" /> </template>
+          </NcActionButton>
+        </template>
+
+        <!-- real cluster, any backend -->
+        <template v-if="isReal">
           <NcActionCheckbox
             :aria-label="t('memories', 'Mark person in preview')"
             :model-value="config.show_face_rect"
@@ -44,10 +52,6 @@
           >
             {{ t('memories', 'Mark person in preview') }}
           </NcActionCheckbox>
-          <NcActionButton :aria-label="t('memories', 'Remove person')" @click="deleteModal?.open()" close-after-click>
-            {{ t('memories', 'Remove person') }}
-            <template #icon> <DeleteIcon :size="20" /> </template>
-          </NcActionButton>
         </template>
       </NcActions>
     </div>
@@ -102,6 +106,11 @@ const isReal = computed(() => {
   return name.value && name.value !== constants.FACE_NULL;
 });
 
+// People from file metadata are owned by the file, not by Memories
+const isEditable = computed(() => {
+  return isReal.value && !routeIs.XmpFaces;
+});
+
 const displayName = computed(() => {
   if (routeIs.RecognizeUnassigned) {
     return t('memories', 'Unassigned faces');
@@ -118,7 +127,7 @@ function back() {
 }
 
 function rename() {
-  if (isReal.value) editModal.value?.open();
+  if (isEditable.value) editModal.value?.open();
 }
 
 function openUnassigned() {

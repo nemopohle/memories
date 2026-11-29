@@ -27,6 +27,7 @@ export const enum DaysFilterType {
   ALBUM = 'albums',
   RECOGNIZE = 'recognize',
   FACERECOGNITION = 'facerecognition',
+  XMPFACES = 'xmpfaces',
   PLACE = 'places',
   TAG = 'tags',
   MAP_BOUNDS = 'mapbounds',
@@ -110,7 +111,7 @@ export class API {
     return gen(`${BASE}/tags/set/{fileid}`, { fileid });
   }
 
-  static FACE_LIST(app: 'recognize' | 'facerecognition') {
+  static FACE_LIST(app: 'recognize' | 'facerecognition' | 'xmpfaces') {
     return gen(`${BASE}/clusters/${app}`);
   }
 

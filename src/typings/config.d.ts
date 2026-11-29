@@ -19,10 +19,12 @@ declare module '@typings' {
     // enabled apps
     systemtags_enabled: boolean;
     albums_enabled: boolean;
+    xmpfaces_enabled: boolean;
     recognize_installed: boolean;
     recognize_enabled: boolean;
     facerecognition_installed: boolean;
     facerecognition_enabled: boolean;
+    xmpfaces_enabled: boolean;
     lens_enabled: boolean;
     preview_generator_enabled: boolean;
     vips_enabled: boolean;

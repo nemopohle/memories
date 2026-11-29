@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- **Feature**: Import people from face regions embedded in files (e.g. digiKam), without face detection
 - **Feature**: Remember the selected video quality across playbacks ([#1856](https://github.com/pulsejet/memories/issues/1856))
 
 ## [v11.1.4] - 2026-11-12

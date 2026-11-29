@@ -128,6 +128,7 @@ export function getImageInfoUrl(
       config.albums_enabled ? 'albums' : null,
       config.recognize_enabled ? 'recognize' : null,
       config.facerecognition_enabled ? 'facerecognition' : null,
+      config.xmpfaces_enabled ? 'xmpfaces' : null,
     ].filter((c) => c);
     clusters = parts.join(',') || undefined;
   }

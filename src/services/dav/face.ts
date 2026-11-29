@@ -17,7 +17,7 @@ import type { AbortOpts } from '@services/utils/abort';
  * Get list of faces
  * @param app Backend app to use
  */
-export async function getFaceList(app: 'recognize' | 'facerecognition', opts?: AbortOpts) {
+export async function getFaceList(app: 'recognize' | 'facerecognition' | 'xmpfaces', opts?: AbortOpts) {
   const signal = opts?.signal;
   return (await axios.get<IFace[]>(API.FACE_LIST(app), { signal })).data;
 }

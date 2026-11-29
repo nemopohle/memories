@@ -50,6 +50,11 @@ final class SystemConfig
         // Blocklist MIME types from indexing, e.g. ['image/png', 'image/gif']
         'memories.index.mime.blocklist' => [],
 
+        // Import embedded XMP face regions (e.g. written by digiKam) during
+        // indexing, and show those people in their own view. Off by default so
+        // that existing installations are unaffected until it is turned on.
+        'memories.xmp_faces.enabled' => false,
+
         // Places database type identifier
         'memories.gis_type' => -1,
 

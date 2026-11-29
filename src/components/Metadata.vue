@@ -315,12 +315,21 @@ const albums = computed(() => {
 const people = computed(() => {
   const clusters = baseInfo.value?.clusters;
 
-  // force face-recognition on its own route, or if recognize is disabled
-  if (routeIs.FaceRecognition || !config.recognize_enabled) {
-    return clusters?.facerecognition ?? [];
+  // show the people of whichever view we are in
+  if (routeIs.XmpFaces) {
+    return clusters?.xmpfaces ?? [];
   }
 
-  return clusters?.recognize ?? [];
+  // force face-recognition on its own route, or if recognize is disabled
+  if (routeIs.FaceRecognition) {
+    return clusters?.facerecognition ?? [];
+  }
+  if (!config.recognize_enabled) {
+    return clusters?.facerecognition ?? clusters?.xmpfaces ?? [];
+  }
+
+  // fall back to the metadata people if no detection app is on
+  return clusters?.recognize ?? clusters?.xmpfaces ?? [];
 });
 
 /** Whether this file is shared by someone else */

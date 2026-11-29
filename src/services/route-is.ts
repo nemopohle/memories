@@ -66,6 +66,9 @@ export function routeIs(route: RouteLocation) {
     get FaceRecognition(): boolean {
       return isName(route, routes.FaceRecognitionList.name, routes.FaceRecognition.name);
     },
+    get XmpFaces(): boolean {
+      return isName(route, routes.XmpFacesList.name, routes.XmpFaces.name);
+    },
     get Places(): boolean {
       return isName(route, routes.PlacesList.name, routes.Places.name);
     },
@@ -100,6 +103,8 @@ export function routeIs(route: RouteLocation) {
         routes.Recognize.name,
         routes.FaceRecognitionList.name,
         routes.FaceRecognition.name,
+        routes.XmpFacesList.name,
+        routes.XmpFaces.name,
       );
     },
     get Cluster(): boolean {
@@ -111,6 +116,8 @@ export function routeIs(route: RouteLocation) {
         routes.Recognize.name,
         routes.FaceRecognitionList.name,
         routes.FaceRecognition.name,
+        routes.XmpFacesList.name,
+        routes.XmpFaces.name,
         routes.PlacesList.name,
         routes.Places.name,
         routes.TagsList.name,

@@ -55,6 +55,8 @@ async function fetchClusters(signal: AbortSignal): Promise<ICluster[]> {
     return await dav.getFaceList('recognize', { signal });
   } else if (routeIs.FaceRecognition) {
     return await dav.getFaceList('facerecognition', { signal });
+  } else if (routeIs.XmpFaces) {
+    return await dav.getFaceList('xmpfaces', { signal });
   } else if (routeIs.Places) {
     return await dav.getPlaces({ signal });
   } else {

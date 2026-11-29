@@ -97,6 +97,51 @@
       />
     </div>
 
+    <br />
+
+    <div>
+      <h3>{{ t('memories', 'People from file metadata') }}</h3>
+
+      {{
+        t(
+          'memories',
+          'Software such as digiKam, Lightroom or Picasa can tag people directly inside the image file. Memories reads these tags while indexing and shows the people under People, so an existing library keeps its names without any face detection.',
+        )
+      }}
+      {{
+        t(
+          'memories',
+          'This needs no additional app and no machine learning. Indexing stays about as fast as before, since the tags are read from metadata that is parsed anyway.',
+        )
+      }}
+      <br />
+      <br />
+
+      {{ t('memories', 'The file stays the source of truth: rename or remove a person in your photo manager, and the change is applied the next time the file is indexed.') }}
+
+      <NcCheckboxRadioSwitch
+        v-model="systemConfig['memories.xmp_faces.enabled']"
+        type="switch"
+        @update:model-value="update('memories.xmp_faces.enabled')"
+        >{{ t('memories', 'Import people tagged in file metadata') }}
+      </NcCheckboxRadioSwitch>
+
+      <template v-if="systemConfig['memories.xmp_faces.enabled']">
+        {{ t('memories', 'Files already indexed are not read again automatically. To import people from your existing photos, run:') }}
+        <br />
+        <code>occ memories:index --force</code>
+
+        <NcNoteCard v-if="userConfig.recognize_enabled || userConfig.facerecognition_installed" type="info">
+          {{
+            t(
+              'memories',
+              'Another face recognition app is enabled. Both sets of people are shown, each in its own view in the sidebar.',
+            )
+          }}
+        </NcNoteCard>
+      </template>
+    </div>
+
     <div>
       {{ t('memories', 'Folders with a ".nomedia" or a ".nomemories" file are always excluded from indexing.') }}
       {{ t('memories', 'You can optionally exclude specific file or folder names from being indexed.') }}
@@ -154,6 +199,7 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 
 import { t } from '@services/l10n';
 import { API } from '@services/API';
+import { config as userConfig } from '@services/user-config';
 
 import { useAdminContext } from '../admin-context';
 

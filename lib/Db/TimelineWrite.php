@@ -8,8 +8,8 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\File;
 use OCP\Lock\ILockingProvider;
 
-const DELETE_TABLES = ['memories', 'memories_livephoto', 'memories_places', 'memories_failures'];
-const TRUNCATE_TABLES = ['memories_mapclusters'];
+const DELETE_TABLES = ['memories', 'memories_livephoto', 'memories_places', 'memories_failures', 'memories_xmp_faces'];
+const TRUNCATE_TABLES = ['memories_mapclusters', 'memories_xmp_persons'];
 
 final class TimelineWrite
 {
@@ -18,6 +18,7 @@ final class TimelineWrite
     use TimelineWriteMap;
     use TimelineWriteOrphans;
     use TimelineWritePlaces;
+    use TimelineWriteXmpFaces;
 
     /**
      * Process a file to insert Exif data into the database.
@@ -190,6 +191,10 @@ final class TimelineWrite
         // Execute query
         $updated = $this->util->transaction(static fn () => $query->executeStatement() > 0);
 
+        // Import people tagged in the file's metadata
+        // This runs after the row exists, since the faces reference it
+        $this->updateXmpFaces($fileId, $exif, null === $prevRow, $isvideo);
+
         // Clear failures if successful
         if ($updated) {
             $this->clearFailures($file);
@@ -248,6 +253,9 @@ final class TimelineWrite
                 ->executeStatement()
             ;
         }
+
+        // Deleting files may have left people without any photos
+        $this->cleanupXmpPersons();
     }
 
     /**

@@ -198,6 +198,7 @@ async function load() {
       const results = await Promise.allSettled([
         config.recognize_enabled ? dav.getFaceList('recognize', { signal }) : noop,
         config.facerecognition_enabled ? dav.getFaceList('facerecognition', { signal }) : noop,
+        config.xmpfaces_enabled ? dav.getFaceList('xmpfaces', { signal }) : noop,
         config.places_gis > 0 ? dav.getPlaces({ covers: 0, signal }) : noop,
         config.systemtags_enabled ? dav.getTags({ signal }) : noop,
         config.albums_enabled ? dav.getAlbums({ signal }) : noop,

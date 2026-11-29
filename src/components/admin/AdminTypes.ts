@@ -6,6 +6,7 @@ export type ISystemConfig = {
   'memories.exiftool_no_local': boolean;
   'memories.index.mode': string;
   'memories.index.path': string;
+  'memories.xmp_faces.enabled': boolean;
   'memories.index.folder.blocklist': string[];
   'memories.index.mime.blocklist': string[];
 

@@ -11,6 +11,8 @@ export function viewName(route: RouteLocationNormalized): string {
     case routes.Recognize.name:
     case routes.FaceRecognitionList.name:
     case routes.FaceRecognition.name:
+    case routes.XmpFacesList.name:
+    case routes.XmpFaces.name:
       return t('memories', 'People');
     case routes.Videos.name:
       return t('memories', 'Videos');
