@@ -68,6 +68,8 @@ import ScrollDownIcon from 'vue-material-design-icons/MenuDown.vue';
 const SNAP_OFFSET = -5; // Pixels to snap at
 const SNAP_MIN_ROWS = 1000; // Minimum rows to snap at
 const MOBILE_CURSOR_HH = 22; // Half height of the mobile cursor (CSS)
+const YEAR_SHARE = 0.5; // Part of the scroller split evenly between years
+const SCROLLER_BOTTOM_GAP = 16; // Room below the oldest year label (px)
 
 const VIBRATE_MS = 10; // Duration of tick haptic on mobile
 const VIBRATE_THROTTLE_MS = 40; // Minimum gap between haptic vibrations
@@ -462,9 +464,30 @@ function setTicksTop(total: number) {
   // so that the cursor is centered on the tick instead (on desktop, it's at the bottom)
   const displayPadding = pointerType.isCoarse ? -MOBILE_CURSOR_HH : 0;
 
-  // Set topF (float) and top (rounded) values
-  for (const tick of ticks) {
-    tick.topF = topPadding.value + height.value * (tick.count / total);
+  // Upstream places ticks purely by photo count, so years with few
+  // photos (old scans) shrink to a few pixels at the bottom and their
+  // labels disappear. Mix in an even share per year, so every year
+  // gets some room while busy years still get more.
+  const yearStarts: number[] = [];
+  ticks.forEach((tick, i) => tick.text !== undefined && yearStarts.push(i));
+  const years = Math.max(1, yearStarts.length);
+
+  // Leave room below the oldest year, so its label is not cut off
+  const usable = Math.max(0, height.value - SCROLLER_BOTTOM_GAP);
+
+  let g = -1;
+  for (const [i, tick] of ticks.entries()) {
+    if (g + 1 < yearStarts.length && yearStarts[g + 1] === i) g++;
+
+    const start = ticks[yearStarts[g]]?.count ?? 0;
+    const end = g + 1 < yearStarts.length ? ticks[yearStarts[g + 1]].count : total;
+    const within = end > start ? (tick.count - start) / (end - start) : 0;
+    const byYear = (Math.max(0, g) + within) / years;
+    const byCount = total ? tick.count / total : 0;
+    const frac = (1 - YEAR_SHARE) * byCount + YEAR_SHARE * byYear;
+
+    // Set topF (float) and top (rounded) values
+    tick.topF = topPadding.value + usable * frac;
     tick.top = utils.roundHalf(tick.topF) + displayPadding;
   }
 }
@@ -650,22 +673,23 @@ defineExpose({
   right: 0;
   z-index: 100; // below top-matter and top-bar
   cursor: ns-resize;
-  opacity: 0;
   transition:
     opacity 0.2s ease-in-out,
     visibility 0.2s ease-in-out;
 
-  // Show on hover or scroll of main window
-  &:hover,
-  &.scrolling-recycler,
-  &.interacting {
-    opacity: 1;
-    visibility: visible;
-  }
+  // Always shown on desktop (upstream hides it until hover or scroll)
+  opacity: 1;
 
   // On phone, there is no point of hover, so just hide it when not scrolling
   @media (pointer: coarse) {
+    opacity: 0;
     visibility: hidden;
+
+    &.scrolling-recycler,
+    &.interacting {
+      opacity: 1;
+      visibility: visible;
+    }
   }
 
   > .ticks-container {
