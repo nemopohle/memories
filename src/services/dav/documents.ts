@@ -61,14 +61,13 @@ export function documentTitle(doc: IDocument): string {
  * @param path Path relative to the user folder
  */
 export function pdfViewerUrl(path: string): string {
+  // The page hands the parameter to pdf.js as it is, which fetches it like
+  // a browser does a link: so the path goes in unencoded, and only the
+  // query parameter itself is encoded, once, by generateUrl.
   const uid = getCurrentUser()?.uid ?? '';
-  const encoded = path
-    .split('/')
-    .map((part) => encodeURIComponent(part))
-    .join('/');
-  const file = generateRemoteUrl(`dav/files/${encodeURIComponent(uid)}${encoded.startsWith('/') ? '' : '/'}${encoded}`);
+  const file = new URL(generateRemoteUrl(`dav/files/${uid}`)).pathname + (path.startsWith('/') ? '' : '/') + path;
 
-  return generateUrl('/apps/files_pdfviewer/?file={file}', { file: new URL(file).pathname });
+  return generateUrl('/apps/files_pdfviewer/?file={file}', { file: file.replace(/[#?]/g, encodeURIComponent) });
 }
 
 /** Check whether a document can be shown in the Memories viewer. */
