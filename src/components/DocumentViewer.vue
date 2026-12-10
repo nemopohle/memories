@@ -147,12 +147,53 @@ const textUrl = computed(() => (doc.value?.text ? pdfViewerUrl(doc.value.text.pa
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('resize', onResize);
+  document.addEventListener('webviewerloaded', onWebviewerLoaded);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('resize', onResize);
+  document.removeEventListener('webviewerloaded', onWebviewerLoaded);
 });
+
+/**
+ * Configure pdf.js in one of our frames before it starts.
+ *
+ * The page of files_pdfviewer does not load anything on its own: pdf.js
+ * announces itself to the parent page with "webviewerloaded", and the
+ * parent is expected to set the options (worker, fonts, language) that
+ * the page carries as data attributes. This is what the Nextcloud viewer
+ * does for its single frame, done here for each of ours.
+ */
+function onWebviewerLoaded(event: Event) {
+  const source = (event as CustomEvent<{ source?: Window }>).detail?.source;
+  const frame = [...document.querySelectorAll<HTMLIFrameElement>('.document-viewer iframe')].find(
+    (f) => f.contentWindow === source,
+  );
+  const win = frame?.contentWindow as (Window & { PDFViewerApplicationOptions?: any }) | null | undefined;
+  const options = win?.PDFViewerApplicationOptions;
+  const head = frame?.contentDocument?.head;
+  if (!options || !head) return;
+
+  const param = (name: string) => head.getAttribute(`data-${name}`);
+
+  options.setAll({
+    disablePreferences: true,
+    externalLinkTarget: 2,
+    workerSrc: param('workersrc'),
+    cMapUrl: param('cmapurl'),
+    sandboxBundleSrc: param('sandbox'),
+    enablePermissions: true,
+    imageResourcesPath: param('imageresourcespath'),
+    standardFontDataUrl: param('standardfontdataurl'),
+    iccUrl: param('iccurl'),
+    wasmUrl: param('wasmurl'),
+    enableScripting: param('enablescripting') === 'true',
+  });
+
+  const lang = (document.documentElement.lang || 'en').split('-')[0];
+  options.set('localeProperties', { lang });
+}
 
 function setMode(next: Mode) {
   mode.value = next;
