@@ -194,6 +194,13 @@ async function loadMore() {
   cursor = page.next;
   done.value = !page.next;
 
+  // An empty page that is not the last one: the grid has no sentinel to
+  // trigger the next load, so continue right away
+  if (!page.files.length && !done.value) {
+    loadMore();
+    return;
+  }
+
   // The page may be shorter than the viewport; re-attaching the observer
   // fires it again right away if the sentinel is still visible.
   await nextTick();

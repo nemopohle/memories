@@ -220,16 +220,25 @@ final class Documents
                 }
             }
 
-            // A full page means there may be more documents in this source
+            // A full page means there may be more documents in this source.
+            // Transcriptions are skipped above, so a page can come back short
+            // of the limit; keep reading this source until it is filled.
             if (\count($nodes) >= $remaining) {
-                $next = ['src' => $index, 'offset' => $skip + \count($nodes)];
+                $skip += \count($nodes);
+                $next = ['src' => $index, 'offset' => $skip];
 
-                break;
+                continue;
             }
 
             // This source is exhausted; continue with the next one
             ++$index;
             $skip = 0;
+            $next = null;
+        }
+
+        // Every source read to its end: there is nothing after this page
+        if ($index >= \count($sources)) {
+            $next = null;
         }
 
         return ['files' => $files, 'next' => $next];
