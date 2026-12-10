@@ -4,7 +4,7 @@
       <header class="bar">
         <div class="title" :title="doc.basename">
           {{ title }}
-          <span class="count" v-if="docs.length > 1">{{ index + 1 }} / {{ docs.length }}</span>
+          <span class="count" v-if="docs.length > 1">{{ index + 1 }} / {{ docs.length }}{{ hasMore ? '+' : '' }}</span>
         </div>
 
         <!-- Original, text, or both next to each other -->
@@ -240,10 +240,15 @@ function onKeydown(event: KeyboardEvent) {
  */
 function onFrameLoad(event: Event) {
   try {
-    const frameDoc = (event.target as HTMLIFrameElement).contentDocument;
-    frameDoc?.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) emit('close');
-    });
+    const win = (event.target as HTMLIFrameElement).contentWindow;
+    // Capture, because pdf.js handles Escape itself and stops it there
+    win?.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        if (e.key === 'Escape') emit('close');
+      },
+      true,
+    );
   } catch {
     // cross origin; nothing to do
   }
