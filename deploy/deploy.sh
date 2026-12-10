@@ -29,4 +29,11 @@ compose() {
 compose build app
 compose up -d --remove-orphans
 compose logs --tail 20 app
+
+# Every build leaves the previous image and its build layers behind; on a
+# 78 GB disk that adds up fast. Drop the untagged old images and keep the
+# build cache under 3 GB, enough for the next build to stay quick.
+docker image prune -f >/dev/null
+docker builder prune -f --max-used-space 3GB >/dev/null
+df -h / | awk 'NR==2 {print "Disk: " $3 " used, " $4 " free"}'
 REMOTE
