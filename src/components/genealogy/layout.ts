@@ -1,38 +1,48 @@
 import type { IGenealogyFamily, IGenealogyPerson } from '@typings';
 
 /**
- * Layout of a family tree.
+ * Layout of a family tree around one person.
  *
- * There is no graph library behind this on purpose. A family tree is not a
- * general graph: it has strict generation layers, couples that must sit next
- * to each other, and children that hang below the pair rather than below one
- * parent. General purpose layouts (force directed, or the layered layouts of
- * ELK and Cytoscape) have to be fought into that shape, and they pull in a
- * large dependency to do it. The rules below are few enough to write out, and
- * writing them out is what makes multiple marriages and half siblings fall
- * out correctly instead of needing special cases.
+ * The tree is drawn the way genealogy programs show it, not as a whole
+ * graph: the person in focus in the middle, their direct ancestors above as
+ * couples, their siblings and half siblings beside them, and children below.
+ * Everybody else is a click away. Drawing everyone at once forces every
+ * partner of every person into one row, and the lines to the children of
+ * different marriages run into each other; that is what made the old view
+ * unreadable.
  *
- * The result is plain geometry. Nothing here touches the DOM, so it can be
- * reasoned about, and changed, on its own.
+ * Three rules keep it legible:
+ *
+ * 1. Only one partner sits next to a person. Further partners are a badge on
+ *    the card, and the reader can switch which one is shown.
+ * 2. Lines to children start at the couple they descend from, or at the one
+ *    parent drawn, and every family has its own line. Half siblings are never
+ *    hung from one shared bar.
+ * 3. Groups are labelled relative to the person in focus ("Parents of Nemo").
+ *
+ * Nothing here touches the DOM, so the geometry can be tested on its own.
  */
 
 /** Size of a person card, in pixels. */
 export const CARD_WIDTH = 168;
 export const CARD_HEIGHT = 104;
 
-/** Horizontal gap between two cards. */
+/** Horizontal gap between two partners or two siblings. */
 const GAP_X = 26;
 
-/** Extra gap between two people who are not partners. */
-const GAP_GROUP = 44;
+/** Extra gap between two groups (other parents, other families). */
+const GAP_GROUP = 56;
 
-/** Vertical distance between the top of one generation and the next. */
-const GAP_Y = 92;
+/** Vertical distance between the bottom of one row and the top of the next. */
+const GAP_Y = 110;
+
+/** Generations of ancestors drawn without expanding anything. */
+const ANCESTOR_DEPTH = 3;
 
 export type LayoutNode = {
   id: number;
   person: IGenealogyPerson;
-  /** Generation, 0 is the oldest one drawn */
+  /** Row, 0 is the topmost one drawn */
   gen: number;
   x: number;
   y: number;
@@ -44,18 +54,52 @@ export type CoupleLink = {
   x1: number;
   x2: number;
   y: number;
-  /** Where the line down to the children starts */
-  joint: { x: number; y: number };
   /** Drawn dashed when the partnership ended */
   divorced: boolean;
 };
 
-/** The lines from a family down to its children. */
+/** A line from a couple or a single parent down to one child. */
 export type ChildLink = {
   familyId: number;
-  /** SVG path from the family joint to the top of the child card */
-  path: string;
   childId: number;
+  path: string;
+};
+
+/** A group label such as "Siblings of Nemo". */
+export type GroupLabel = {
+  key: string;
+  kind: LabelKind;
+  /** Given name of the person in focus */
+  name: string;
+  /** Other parent, for children of a partner not drawn */
+  partner?: string;
+  /** Generations above the focus, for ancestors */
+  level?: number;
+  /** Centre of the label */
+  x: number;
+  y: number;
+};
+
+export type LabelKind = 'ancestors' | 'siblings' | 'half-siblings' | 'children' | 'children-with' | 'nephews';
+
+/** An arrow on a card that shows more of the tree. */
+export type Expander = {
+  id: number;
+  dir: 'up' | 'down';
+  /** Expanding happens in place; otherwise the arrow moves the focus */
+  inPlace: boolean;
+  x: number;
+  y: number;
+};
+
+/** The number of further partners of a person, shown on their card. */
+export type PartnerBadge = {
+  id: number;
+  count: number;
+  /** Switching happens in place; otherwise the badge moves the focus */
+  inPlace: boolean;
+  x: number;
+  y: number;
 };
 
 export type Layout = {
@@ -63,612 +107,641 @@ export type Layout = {
   byId: Map<number, LayoutNode>;
   couples: CoupleLink[];
   children: ChildLink[];
+  labels: GroupLabel[];
+  expanders: Expander[];
+  badges: PartnerBadge[];
   width: number;
   height: number;
 };
 
-/**
- * Lay out a set of people and families.
- */
-export function layout(people: IGenealogyPerson[], families: IGenealogyFamily[], rootId?: number | null): Layout {
-  const present = new Set(people.map((p) => p.id));
-
-  // Only the parts of a family whose people we actually have
-  const fams = families
-    .map((f) => ({
-      ...f,
-      spouses: f.spouses.filter((id) => present.has(id)),
-      children: f.children.filter((id) => present.has(id)),
-    }))
-    .filter((f) => f.spouses.length + f.children.length > 0);
-
-  const gen = assignGenerations(people, fams);
-  const root = resolveRoot(people, fams, gen, rootId);
-  const order = orderGenerations(people, fams, gen, root);
-  const nodes = assignCoordinates(people, fams, gen, order);
-
-  return buildLinks(nodes, fams);
-}
+/** What the reader opened or switched, kept by the view. */
+export type LayoutState = {
+  /** Ancestors whose parents are drawn beyond the default depth */
+  expandedUp?: Set<number>;
+  /** People whose children are drawn although they normally are not */
+  expandedDown?: Set<number>;
+  /** Family whose partner is shown next to a person */
+  partnerFamily?: Map<number, number>;
+};
 
 /**
- * Put every person on a generation.
+ * Lay out the tree around a person.
  *
- * A child is at least one below each of its parents, and two partners are
- * always on the same row. Both rules are applied repeatedly until nothing
- * moves, which settles trees where a person married into an older or younger
- * branch. The iteration count is bounded, so a tree that contradicts itself
- * (which real data occasionally does) still produces a drawing.
+ * @param focus Person in the middle; falls back to {@link defaultFocus}
  */
-function assignGenerations(people: IGenealogyPerson[], families: IGenealogyFamily[]): Map<number, number> {
-  const gen = new Map<number, number>(people.map((p) => [p.id, 0]));
-  const limit = Math.min(people.length + 2, 300);
-
-  for (let round = 0; round < limit; round++) {
-    let moved = false;
-
-    for (const family of families) {
-      // Partners share a row
-      if (family.spouses.length > 1) {
-        const top = Math.max(...family.spouses.map((id) => gen.get(id) ?? 0));
-        for (const id of family.spouses) {
-          if ((gen.get(id) ?? 0) !== top) {
-            gen.set(id, top);
-            moved = true;
-          }
-        }
-      }
-
-      // Children sit below every parent
-      const parentGen = family.spouses.length ? Math.max(...family.spouses.map((id) => gen.get(id) ?? 0)) : -1;
-
-      if (parentGen >= 0) {
-        for (const id of family.children) {
-          if ((gen.get(id) ?? 0) < parentGen + 1) {
-            gen.set(id, parentGen + 1);
-            moved = true;
-          }
-        }
-      }
-    }
-
-    if (!moved) break;
-  }
-
-  return compactGenerations(gen, families);
-}
-
-/**
- * Pull everybody as far down as their children allow.
- *
- * The rule above only says a child is *below* its parents, which leaves a
- * grandparent floating three rows above their grandchild whenever some other
- * branch of the tree happens to be deeper. Moving each person to just above
- * their own children closes those gaps, which is what puts a couple directly
- * over the child they are drawn to.
- */
-function compactGenerations(gen: Map<number, number>, families: IGenealogyFamily[]): Map<number, number> {
-  const childrenOf = buildChildren(families);
-  const parentsOf = buildParents(families);
-  const partnersOf = buildPartners(families);
-
-  const familyChildren = families
-    .filter((family) => family.children.length > 1)
-    .map((family) => [family.id, family.children] as const);
-
-  for (let round = 0; round < 8; round++) {
-    let moved = false;
-
-    // Youngest first, so a person is settled before their parents are
-    const order = [...gen.keys()].sort((a, b) => (gen.get(b) ?? 0) - (gen.get(a) ?? 0));
-
-    for (const id of order) {
-      const children = childrenOf.get(id) ?? [];
-      if (!children.length) continue;
-
-      const lowest = Math.min(...children.map((c) => gen.get(c) ?? 0)) - 1;
-      if (lowest > (gen.get(id) ?? 0)) {
-        gen.set(id, lowest);
-        moved = true;
-      }
-    }
-
-    // Siblings share a row. Somebody without children of their own has
-    // nothing pulling them down, so without this a brother stays a row above
-    // the sister who married into a younger generation.
-    for (const [, children] of familyChildren) {
-      const deepest = Math.max(...children.map((c) => gen.get(c) ?? 0));
-
-      for (const child of children) {
-        if ((childrenOf.get(child) ?? []).length) continue;
-
-        if ((gen.get(child) ?? 0) < deepest) {
-          gen.set(child, deepest);
-          moved = true;
-        }
-      }
-    }
-
-    // Partners share a row again after the move
-    for (const [id, partners] of partnersOf) {
-      const top = Math.max(gen.get(id) ?? 0, ...partners.map((p) => gen.get(p) ?? 0));
-      for (const member of [id, ...partners]) {
-        if ((gen.get(member) ?? 0) !== top) {
-          gen.set(member, top);
-          moved = true;
-        }
-      }
-    }
-
-    // And a child is still below every one of its parents
-    for (const [child, parents] of parentsOf) {
-      const floor = Math.max(...parents.map((p) => gen.get(p) ?? 0)) + 1;
-      if ((gen.get(child) ?? 0) < floor) {
-        gen.set(child, floor);
-        moved = true;
-      }
-    }
-
-    if (!moved) break;
-  }
-
-  return gen;
-}
-
-/**
- * Pick the person the drawing is built around.
- *
- * A family tree reads best when it is anchored: one person at the bottom and
- * their ancestry fanning out above them, which is how every genealogy program
- * draws it. Without an explicit choice the anchor is the person with the most
- * ancestors in the set, which in practice is whoever the tree was researched
- * for.
- */
-function resolveRoot(
+export function layout(
   people: IGenealogyPerson[],
   families: IGenealogyFamily[],
-  gen: Map<number, number>,
-  preferred?: number | null,
-): number | null {
+  focus?: number | null,
+  state: LayoutState = {},
+): Layout {
+  const graph = new Graph(people, families);
+  const root = focus && graph.person.has(focus) ? focus : defaultFocus(people, families);
+
+  if (root === null) {
+    return {
+      nodes: [],
+      byId: new Map(),
+      couples: [],
+      children: [],
+      labels: [],
+      expanders: [],
+      badges: [],
+      width: 0,
+      height: 0,
+    };
+  }
+
+  return new Builder(graph, root, state).build();
+}
+
+/**
+ * The person to centre on when nobody was chosen.
+ *
+ * Ancestry and most other programs write the home person of a tree first,
+ * and people get their ids in file order on the first import, so the
+ * lowest id is the person the tree was researched for.
+ */
+export function defaultFocus(people: IGenealogyPerson[], families: IGenealogyFamily[]): number | null {
+  void families;
   if (!people.length) return null;
-  if (preferred && people.some((p) => p.id === preferred)) return preferred;
 
-  const parentsOf = buildParents(families);
-
-  const ancestorCount = (id: number): number => {
-    const seen = new Set<number>([id]);
-    const queue = [id];
-
-    while (queue.length) {
-      for (const parent of parentsOf.get(queue.shift()!) ?? []) {
-        if (!seen.has(parent)) {
-          seen.add(parent);
-          queue.push(parent);
-        }
-      }
-    }
-
-    return seen.size;
-  };
-
-  // Only the youngest generations can be the anchor, which also keeps this
-  // from walking the ancestry of everybody in a large tree.
-  const youngest = Math.max(...people.map((p) => gen.get(p.id) ?? 0));
-  const candidates = people.filter((p) => (gen.get(p.id) ?? 0) >= youngest - 1);
-
-  let best = candidates[0] ?? people[0];
-  let bestScore = -1;
-
-  for (const person of candidates) {
-    const score = ancestorCount(person.id);
-    if (score > bestScore || (score === bestScore && (gen.get(person.id) ?? 0) > (gen.get(best.id) ?? 0))) {
-      best = person;
-      bestScore = score;
-    }
-  }
-
-  return best.id;
+  return Math.min(...people.map((p) => p.id));
 }
 
-/**
- * Decide the left to right order of every generation.
- *
- * The order comes from walking the family outward from the anchor: the person,
- * their partners, their siblings, then their father's line and their mother's
- * line, each walked to the end before the next is begun. Because a branch is
- * finished before the next one starts, everybody who belongs together ends up
- * together, and the lines between the generations stay short.
- *
- * Sorting each generation by the average position of its parents instead —
- * the usual way to untangle a layered graph — is what makes a family tree look
- * shredded: it is free to interleave two branches whenever that happens to
- * reduce crossings, and a reader loses the thread.
- */
-function orderGenerations(
-  people: IGenealogyPerson[],
-  families: IGenealogyFamily[],
-  gen: Map<number, number>,
-  root: number | null,
-): Map<number, number[]> {
-  const present = new Set(people.map((p) => p.id));
-  const parentsOf = buildParents(families);
-  const childrenOf = buildChildren(families);
-  const partnersOf = buildPartners(families);
+// ------------------------------------------------------------------ graph
 
-  const buckets = new Map<number, number[]>();
-  const seen = new Set<number>();
+/** Families and people indexed for the walks below. */
+class Graph {
+  readonly person: Map<number, IGenealogyPerson>;
+  readonly families: IGenealogyFamily[];
+  private readonly asChild = new Map<number, IGenealogyFamily[]>();
+  private readonly asSpouse = new Map<number, IGenealogyFamily[]>();
 
-  const emit = (id: number) => {
-    if (seen.has(id) || !present.has(id)) return;
+  constructor(people: IGenealogyPerson[], families: IGenealogyFamily[]) {
+    this.person = new Map(people.map((p) => [p.id, p]));
 
-    seen.add(id);
-    const g = gen.get(id) ?? 0;
-    if (!buckets.has(g)) buckets.set(g, []);
-    buckets.get(g)!.push(id);
-  };
+    // Only the parts of a family whose people we actually have
+    this.families = families
+      .map((f) => ({
+        ...f,
+        spouses: f.spouses.filter((id) => this.person.has(id)),
+        children: f.children.filter((id) => this.person.has(id)),
+      }))
+      .filter((f) => f.spouses.length + f.children.length > 0);
 
-  /** A person together with their partners, so a couple is never split up. */
-  const unit = (id: number) => {
-    emit(id);
-    for (const partner of partnersOf.get(id) ?? []) emit(partner);
-  };
-
-  const walkedUp = new Set<number>();
-  const walkedDown = new Set<number>();
-
-  /** The person, their siblings, and everything above them. */
-  const up = (id: number) => {
-    if (walkedUp.has(id)) return;
-    walkedUp.add(id);
-
-    unit(id);
-
-    // Siblings belong beside the person, not at the end of the row. This has
-    // to cover the partners too: a wife's brother is nobody's sibling from
-    // the husband's side, and looking only at the husband left him to be
-    // picked up by the leftover pass, half a canvas away from his sister.
-    for (const member of [id, ...(partnersOf.get(id) ?? [])]) {
-      for (const parent of parentsOf.get(member) ?? []) {
-        for (const sibling of childrenOf.get(parent) ?? []) unit(sibling);
-      }
+    for (const family of this.families) {
+      for (const id of family.children) push(this.asChild, id, family);
+      for (const id of family.spouses) push(this.asSpouse, id, family);
     }
-
-    // The father's line to its end, then the mother's, then the same for
-    // each partner, so no two lines are interleaved.
-    for (const member of [id, ...(partnersOf.get(id) ?? [])]) {
-      for (const parent of parentsOf.get(member) ?? []) up(parent);
-    }
-  };
-
-  /** Everything below a person. */
-  const down = (id: number) => {
-    if (walkedDown.has(id)) return;
-    walkedDown.add(id);
-
-    unit(id);
-
-    for (const member of [id, ...(partnersOf.get(id) ?? [])]) {
-      for (const child of childrenOf.get(member) ?? []) {
-        unit(child);
-        down(child);
-      }
-    }
-  };
-
-  if (null !== root) {
-    up(root);
-    down(root);
   }
 
-  // Anybody the walk could not reach, oldest first so their own ancestry is
-  // laid out before their descendants are.
-  const rest = people
-    .filter((p) => !seen.has(p.id))
-    .sort((a, b) => (gen.get(a.id) ?? 0) - (gen.get(b.id) ?? 0) || a.id - b.id);
-
-  for (const person of rest) {
-    up(person.id);
-    down(person.id);
+  /** The family a person was born into; the one with both parents first. */
+  birthFamily(id: number): IGenealogyFamily | null {
+    const families = this.asChild.get(id) ?? [];
+    return families.find((f) => f.spouses.length > 1) ?? families.find((f) => f.spouses.length) ?? null;
   }
 
-  const out = new Map<number, number[]>();
-  for (const g of [...buckets.keys()].sort((a, b) => a - b)) {
-    out.set(g, buckets.get(g)!);
+  /** Families in which a person is a partner, in file order. */
+  spouseFamilies(id: number): IGenealogyFamily[] {
+    return this.asSpouse.get(id) ?? [];
   }
 
-  return out;
+  /** The other partner of a family, if there is one. */
+  partnerIn(family: IGenealogyFamily, id: number): number | null {
+    return family.spouses.find((s) => s !== id) ?? null;
+  }
+
+  /** Number of different partners of a person. */
+  partnerCount(id: number): number {
+    const partners = new Set<number>();
+    for (const family of this.spouseFamilies(id)) {
+      const partner = this.partnerIn(family, id);
+      if (partner !== null) partners.add(partner);
+    }
+    return partners.size;
+  }
+
+  parentsOf(id: number): number[] {
+    return (this.asChild.get(id) ?? []).flatMap((f) => f.spouses);
+  }
+
+  childrenOf(id: number): number[] {
+    return this.spouseFamilies(id).flatMap((f) => f.children);
+  }
 }
 
-/** Partners of each person, across all their families. */
-function buildPartners(families: IGenealogyFamily[]): Map<number, number[]> {
-  const out = new Map<number, number[]>();
-
-  for (const family of families) {
-    for (const a of family.spouses) {
-      for (const b of family.spouses) {
-        if (a !== b) out.set(a, [...(out.get(a) ?? []), b]);
-      }
-    }
-  }
-
-  return new Map([...out].map(([id, ids]) => [id, [...new Set(ids)]]));
+function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
 }
 
-/**
- * Give every person an x and a y.
- *
- * The rule that makes a family tree readable is simple: a child sits under
- * the middle of its parents. So positions are not negotiated by pulling
- * everybody towards an average, which converges slowly and leaves children
- * visibly off centre. Instead each generation is placed from the one above
- * it, oldest first, and only the people nothing constrains from above are
- * afterwards pulled towards their children.
- */
-function assignCoordinates(
-  people: IGenealogyPerson[],
-  families: IGenealogyFamily[],
-  gen: Map<number, number>,
-  order: Map<number, number[]>,
-): LayoutNode[] {
-  const x = new Map<number, number>();
+// ---------------------------------------------------------------- builder
 
-  const partnerOf = new Map<number, Set<number>>();
-  for (const family of families) {
-    for (const a of family.spouses) {
-      for (const b of family.spouses) {
-        if (a !== b) {
-          if (!partnerOf.has(a)) partnerOf.set(a, new Set());
-          partnerOf.get(a)!.add(b);
-        }
-      }
-    }
+/** A person drawn with the partner beside them, and their children below. */
+type Unit = {
+  id: number;
+  /** Partner drawn beside the person, and the family they form */
+  partner: number | null;
+  family: IGenealogyFamily | null;
+  gen: number;
+  /** Children per family, other families first, the drawn couple last */
+  groups: { family: IGenealogyFamily; kids: Unit[] }[];
+  width: number;
+  /** Left edge of the person's card */
+  x: number;
+};
+
+/** A couple of ancestors (or a single known parent) above a child. */
+type AncestorUnit = {
+  ids: number[];
+  family: IGenealogyFamily;
+  /** The child on the line to the focus */
+  child: number;
+  level: number;
+  x: number;
+  desired: number;
+};
+
+class Builder {
+  private readonly placed = new Set<number>();
+  private readonly nodes = new Map<number, { gen: number; x: number }>();
+  private readonly couples: CoupleLink[] = [];
+  private readonly links: ChildLink[] = [];
+  private readonly labels: GroupLabel[] = [];
+  /** People on the direct line above the focus */
+  private readonly ancestors = new Set<number>();
+  /** People whose children are drawn */
+  private readonly withChildren = new Set<number>();
+  /** People whose parents are drawn */
+  private readonly withParents = new Set<number>();
+  /** Partner shown next to each person who has one drawn */
+  private readonly shownPartner = new Map<number, number>();
+  /** People drawn as a unit of their own, whose children and partner can be switched here */
+  private readonly unitIds = new Set<number>();
+  private readonly name: string;
+
+  constructor(
+    private readonly g: Graph,
+    private readonly focus: number,
+    private readonly state: LayoutState,
+  ) {
+    const person = g.person.get(focus)!;
+    this.name = (person.given || person.name).split(' ')[0];
   }
 
-  const parentsOf = buildParents(families);
-  const childrenOf = buildChildren(families);
-  const generations = [...order.keys()].sort((a, b) => a - b);
+  build(): Layout {
+    const row = this.focusRow();
+    this.placeRow(row);
+    this.ancestry(row);
 
-  const pitch = (left: number, right: number) => CARD_WIDTH + (partnerOf.get(left)?.has(right) ? GAP_X : GAP_GROUP);
+    return this.finish();
+  }
 
-  // Start from an even row, which is already the final answer for the oldest
-  // generation and a sane starting point for the rest.
-  for (const g of generations) {
+  // -------------------------------------------------------------- rows
+
+  /**
+   * The row of the focus: half siblings on the father's side, the siblings
+   * with the focus among them, then half siblings on the mother's side.
+   */
+  private focusRow(): { units: Unit[]; groups: { kind: LabelKind; from: number; to: number }[] } {
+    const birth = this.g.birthFamily(this.focus);
+    const [father, mother] = birth?.spouses ?? [];
+
+    const units: Unit[] = [];
+    const groups: { kind: LabelKind; from: number; to: number }[] = [];
+
+    const addGroup = (ids: number[], kind: LabelKind, depth: (id: number) => number) => {
+      const fresh = ids.filter((id) => !this.placed.has(id));
+      if (!fresh.length) return;
+
+      const from = units.length;
+      for (const id of fresh) {
+        if (this.placed.has(id)) continue; // a partner drawn earlier in the row
+        units.push(this.unit(id, 0, depth(id)));
+      }
+      groups.push({ kind, from, to: units.length - 1 });
+    };
+
+    // Reserve the parents, so a half sibling's family does not draw them
+    if (father !== undefined) this.placed.add(father);
+    if (mother !== undefined) this.placed.add(mother);
+
+    const half = (parent: number | undefined) =>
+      parent === undefined
+        ? []
+        : this.g
+            .spouseFamilies(parent)
+            .filter((f) => f !== birth)
+            .map((f) => f.children.filter((c) => c !== this.focus));
+
+    // The focus first, so their partner is the one beside them
+    const siblings = birth
+      ? sortByBirth(birth.children.map((id) => this.g.person.get(id)!)).map((p) => p.id)
+      : [this.focus];
+    const focusUnit = this.unit(this.focus, 0, 1);
+    const kidDepth = (): number => 1;
+
+    for (const ids of half(father)) addGroup(ids, 'half-siblings', kidDepth);
+
+    const from = units.length;
+    for (const id of siblings) {
+      if (id === this.focus) units.push(focusUnit);
+      else if (!this.placed.has(id)) units.push(this.unit(id, 0, kidDepth()));
+    }
+    groups.push({ kind: 'siblings', from, to: units.length - 1 });
+
+    for (const ids of half(mother)) addGroup(ids, 'half-siblings', kidDepth);
+
+    if (father !== undefined) this.placed.delete(father);
+    if (mother !== undefined) this.placed.delete(mother);
+
+    return { units, groups };
+  }
+
+  /**
+   * A person, the partner shown beside them, and their children.
+   *
+   * @param depth Generations of descendants to draw below them
+   */
+  private unit(id: number, gen: number, depth: number): Unit {
+    this.placed.add(id);
+    this.unitIds.add(id);
+
+    const families = this.g.spouseFamilies(id);
+    const family = this.chosenFamily(id, families);
+    let partner = family ? this.g.partnerIn(family, id) : null;
+
+    if (partner !== null && this.placed.has(partner)) partner = null;
+    if (partner !== null) {
+      this.placed.add(partner);
+      this.shownPartner.set(id, partner);
+      this.shownPartner.set(partner, id);
+    }
+
+    const unit: Unit = { id, partner, family: partner !== null ? family : null, gen, groups: [], width: 0, x: 0 };
+
+    if (depth > 0 || this.state.expandedDown?.has(id)) {
+      // Children of other partners hang from the person's own card, on the
+      // far side from the partner; the drawn couple's children come last.
+      const ordered = [...families.filter((f) => f !== unit.family), ...(unit.family ? [unit.family] : [])];
+
+      for (const f of ordered) {
+        const kids = sortByBirth(f.children.filter((c) => !this.placed.has(c)).map((c) => this.g.person.get(c)!));
+        if (!kids.length) continue;
+
+        unit.groups.push({ family: f, kids: kids.map((k) => this.unit(k.id, gen + 1, depth - 1)) });
+      }
+
+      if (unit.groups.length) this.withChildren.add(id);
+    }
+
+    unit.width = Math.max(unitWidth(unit), childrenWidth(unit));
+    return unit;
+  }
+
+  /** The family whose partner is drawn next to a person. */
+  private chosenFamily(id: number, families: IGenealogyFamily[]): IGenealogyFamily | null {
+    const withPartner = families.filter((f) => f.spouses.length > 1);
+    const chosen = this.state.partnerFamily?.get(id);
+
+    return withPartner.find((f) => f.id === chosen) ?? withPartner[0] ?? null;
+  }
+
+  // ---------------------------------------------------------- placement
+
+  private placeRow(row: { units: Unit[]; groups: { kind: LabelKind; from: number; to: number }[] }) {
     let cursor = 0;
-    let previous: number | null = null;
+    let group = 0;
 
-    for (const id of order.get(g)!) {
-      if (previous !== null) cursor += pitch(previous, id);
-      x.set(id, cursor);
-      previous = id;
+    row.units.forEach((unit, index) => {
+      if (index > 0) {
+        const nextGroup = row.groups.findIndex((g) => index >= g.from && index <= g.to);
+        cursor += nextGroup !== group ? GAP_GROUP : GAP_X;
+        group = nextGroup;
+      }
+      this.placeUnit(unit, cursor);
+      cursor += unit.width;
+    });
+
+    // Labels for the groups of the focus row
+    for (const g of row.groups) {
+      const members = row.units.slice(g.from, g.to + 1);
+      if (!members.length) continue;
+      if (g.kind === 'siblings' && members.length < 2) continue;
+
+      const left = Math.min(...members.map((u) => u.x));
+      const right = Math.max(...members.map((u) => u.x + unitWidth(u)));
+      this.labels.push({
+        key: `row-${g.from}`,
+        kind: g.kind,
+        name: this.name,
+        x: (left + right) / 2,
+        y: labelAbove(0),
+      });
+    }
+
+    // Children of the focus and of the siblings
+    for (const unit of row.units) {
+      for (const group of unit.groups) {
+        const left = Math.min(...group.kids.map((k) => k.x));
+        const right = Math.max(...group.kids.map((k) => k.x + unitWidth(k)));
+        const isFocus = unit.id === this.focus;
+        const partnerId = this.g.partnerIn(group.family, unit.id);
+        const drawnTogether = unit.family === group.family;
+
+        this.labels.push({
+          key: `kids-${group.family.id}`,
+          kind: !isFocus ? 'nephews' : drawnTogether || partnerId === null ? 'children' : 'children-with',
+          name: this.name,
+          partner: partnerId !== null ? this.g.person.get(partnerId)?.name : undefined,
+          x: (left + right) / 2,
+          y: labelAbove(1),
+        });
+      }
     }
   }
 
-  const mean = (ids: number[]): number | null => {
-    const values = ids.map((id) => x.get(id)).filter((v): v is number => v !== undefined);
-    return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
-  };
+  /** Put a unit and everything below it at a left edge. */
+  private placeUnit(unit: Unit, left: number) {
+    const own = unitWidth(unit);
+    const below = childrenWidth(unit);
 
-  /** Runs of people in a row that form one couple, in drawing order. */
-  const unitsOf = (ids: number[]): number[][] => {
-    const units: number[][] = [];
+    // Children first, then the person centred over them
+    let kidsLeft = left + Math.max(0, (own - below) / 2);
+    unit.groups.forEach((group, i) => {
+      if (i > 0) kidsLeft += GAP_GROUP;
+      group.kids.forEach((kid, j) => {
+        if (j > 0) kidsLeft += GAP_X;
+        this.placeUnit(kid, kidsLeft);
+        kidsLeft += kid.width;
+      });
+    });
 
-    for (let i = 0; i < ids.length;) {
-      let end = i + 1;
-      while (end < ids.length && partnerOf.get(ids[end - 1])?.has(ids[end])) end++;
-      units.push(ids.slice(i, end));
-      i = end;
-    }
+    unit.x = below > own ? left + (below - own) / 2 : left;
 
-    return units;
-  };
-
-  // Every couple, and which unit each person belongs to
-  const units: number[][] = [];
-  const unitOf = new Map<number, number>();
-  for (const g of generations) {
-    for (const unit of unitsOf(order.get(g)!)) {
-      const index = units.push(unit) - 1;
-      for (const id of unit) unitOf.set(id, index);
+    this.nodes.set(unit.id, { gen: unit.gen, x: unit.x });
+    if (unit.partner !== null) {
+      this.nodes.set(unit.partner, { gen: unit.gen, x: unit.x + CARD_WIDTH + GAP_X });
     }
   }
 
-  const relatedUnits = (unit: number[], of: Map<number, number[]>): number[] => {
-    const out = new Set<number>();
+  // ----------------------------------------------------------- ancestry
 
-    for (const id of unit) {
-      for (const other of of.get(id) ?? []) {
-        const index = unitOf.get(other);
-        if (index !== undefined && !unit.includes(other)) out.add(index);
+  /**
+   * The direct ancestors of the focus, as couples above the row.
+   *
+   * Each couple is centred over the child it leads to, then the row is
+   * pushed apart where couples would overlap.
+   */
+  private ancestry(row: { units: Unit[]; groups: { kind: LabelKind; from: number; to: number }[] }) {
+    const birth = this.g.birthFamily(this.focus);
+    if (!birth) return;
+
+    // The parents sit over the middle of their children
+    const siblingGroup = row.groups.find((g) => g.kind === 'siblings')!;
+    const siblings = row.units.slice(siblingGroup.from, siblingGroup.to + 1);
+    const centre = (Math.min(...siblings.map((u) => u.x)) + Math.max(...siblings.map((u) => u.x)) + CARD_WIDTH) / 2;
+
+    let level = 1;
+    let current: AncestorUnit[] = [this.ancestorUnit(birth, this.focus, level, centre)].filter(
+      (u): u is AncestorUnit => !!u,
+    );
+
+    while (current.length) {
+      this.settle(current);
+
+      for (const unit of current) {
+        unit.ids.forEach((id, i) => {
+          this.nodes.set(id, { gen: -level, x: unit.x + i * (CARD_WIDTH + GAP_X) });
+          this.ancestors.add(id);
+        });
+        this.withParents.add(unit.child);
+
+        this.labels.push({
+          key: `anc-${unit.family.id}`,
+          kind: 'ancestors',
+          name: this.name,
+          level,
+          x: unit.x + coupleWidth(unit.ids.length) / 2,
+          y: labelBelow(-level),
+        });
+      }
+
+      // The parents of every ancestor drawn, left to right
+      level++;
+      const next: AncestorUnit[] = [];
+      for (const unit of current) {
+        for (const id of unit.ids) {
+          const deep = level > ANCESTOR_DEPTH && !this.state.expandedUp?.has(id);
+          if (deep) continue;
+
+          const family = this.g.birthFamily(id);
+          if (!family) continue;
+
+          const x = this.nodes.get(id)!.x + CARD_WIDTH / 2;
+          const parents = this.ancestorUnit(family, id, level, x);
+          if (parents) next.push(parents);
+        }
+      }
+      current = next;
+    }
+  }
+
+  private ancestorUnit(family: IGenealogyFamily, child: number, level: number, centre: number): AncestorUnit | null {
+    const ids = family.spouses.filter((id) => !this.placed.has(id));
+    if (!ids.length) return null;
+
+    for (const id of ids) this.placed.add(id);
+    if (ids.length > 1) {
+      this.shownPartner.set(ids[0], ids[1]);
+      this.shownPartner.set(ids[1], ids[0]);
+    }
+
+    const width = coupleWidth(ids.length);
+    return { ids, family, child, level, x: centre - width / 2, desired: centre - width / 2 };
+  }
+
+  /** Push the couples of one row apart, keeping their order and centre. */
+  private settle(units: AncestorUnit[]) {
+    for (let i = 1; i < units.length; i++) {
+      const min = units[i - 1].x + coupleWidth(units[i - 1].ids.length) + GAP_GROUP;
+      if (units[i].x < min) units[i].x = min;
+    }
+
+    // Keep the row balanced around where it wanted to be
+    const drift = units.reduce((sum, u) => sum + (u.x - u.desired), 0) / units.length;
+    for (const unit of units) unit.x -= drift;
+  }
+
+  // -------------------------------------------------------------- finish
+
+  private finish(): Layout {
+    const minGen = Math.min(...[...this.nodes.values()].map((n) => n.gen));
+    const minX = Math.min(...[...this.nodes.values()].map((n) => n.x), ...this.labels.map((l) => l.x - 90));
+    const pad = 20;
+
+    const yOf = (gen: number) => (gen - minGen) * (CARD_HEIGHT + GAP_Y) + pad;
+    const xOf = (x: number) => Math.round(x - minX + pad);
+
+    const nodes: LayoutNode[] = [...this.nodes].map(([id, n]) => ({
+      id,
+      person: this.g.person.get(id)!,
+      gen: n.gen - minGen,
+      x: xOf(n.x),
+      y: yOf(n.gen),
+    }));
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+
+    this.buildLines(byId);
+
+    const labels = this.labels.map((l) => ({ ...l, x: xOf(l.x), y: l.y - minGen * (CARD_HEIGHT + GAP_Y) + pad }));
+
+    const expanders: Expander[] = [];
+    const badges: PartnerBadge[] = [];
+
+    for (const node of nodes) {
+      const id = node.id;
+      const isAncestor = this.ancestors.has(id);
+
+      // More ancestors above somebody whose parents are not drawn
+      if (!this.withParents.has(id) && this.g.birthFamily(id)) {
+        const parents = this.g.birthFamily(id)!.spouses;
+        if (!parents.some((p) => byId.has(p))) {
+          expanders.push({ id, dir: 'up', inPlace: isAncestor, x: node.x + CARD_WIDTH / 2, y: node.y });
+        }
+      }
+
+      // Children not drawn
+      const kids = this.g.childrenOf(id);
+      if (kids.some((k) => !byId.has(k))) {
+        expanders.push({
+          id,
+          dir: 'down',
+          inPlace: this.unitIds.has(id),
+          x: node.x + CARD_WIDTH / 2,
+          y: node.y + CARD_HEIGHT,
+        });
+      }
+
+      // Partners beyond the one drawn
+      const shown = this.shownPartner.has(id) ? 1 : 0;
+      const more = this.g.partnerCount(id) - shown;
+      if (more > 0) {
+        badges.push({ id, count: more, inPlace: this.unitIds.has(id), x: node.x + CARD_WIDTH, y: node.y });
       }
     }
 
-    return [...out];
-  };
+    const width = nodes.length
+      ? Math.max(...nodes.map((n) => n.x + CARD_WIDTH), ...labels.map((l) => l.x + 90)) + pad
+      : 0;
+    const height = nodes.length ? Math.max(...nodes.map((n) => n.y)) + CARD_HEIGHT + pad + 12 : 0;
 
-  const width = (unit: number[]) => {
-    let w = CARD_WIDTH;
-    for (let i = 1; i < unit.length; i++) w += pitch(unit[i - 1], unit[i]);
-
-    return w;
-  };
-
-  const centre = (index: number) => {
-    const unit = units[index];
-    const first = x.get(unit[0]);
-    if (first === undefined) return null;
-
-    return first + width(unit) / 2;
-  };
-
-  /** Place a run of people centred on a point, keeping their order. */
-  const centreOn = (group: number[], target: number) => {
-    let cursor = target - width(group) / 2;
-
-    for (let i = 0; i < group.length; i++) {
-      if (i > 0) cursor += pitch(group[i - 1], group[i]);
-      x.set(group[i], cursor);
-    }
-  };
-
-  // Lay the ancestry out as bands.
-  //
-  // A couple sits under the middle of the parents it descends from, and the
-  // oldest generation of each branch is handed a band of its own, allocated
-  // left to right in the order the walk produced. Because the bands never
-  // overlap, both rules can hold at once: partners stay side by side and a
-  // couple stays under its parents. Nudging positions towards an average
-  // instead can only satisfy one of the two.
-  const done = new Set<number>();
-  const visiting = new Set<number>();
-  let cursor = 0;
-
-  const placeUp = (index: number) => {
-    if (done.has(index) || visiting.has(index)) return;
-    visiting.add(index);
-
-    const parents = relatedUnits(units[index], parentsOf);
-    for (const parent of parents) placeUp(parent);
-
-    const targets = parents
-      .filter((parent) => done.has(parent))
-      .map(centre)
-      .filter((value): value is number => value !== null);
-
-    if (targets.length) {
-      centreOn(units[index], targets.reduce((a, b) => a + b, 0) / targets.length);
-    } else {
-      centreOn(units[index], cursor + width(units[index]) / 2);
-      cursor += width(units[index]) + GAP_GROUP;
-    }
-
-    visiting.delete(index);
-    done.add(index);
-  };
-
-  // Start from the youngest, so the anchor's own ancestry is laid out first
-  const byGeneration = units
-    .map((unit, index) => index)
-    .sort((a, b) => (gen.get(units[b][0]) ?? 0) - (gen.get(units[a][0]) ?? 0));
-
-  for (const index of byGeneration) placeUp(index);
-
-  // Rows keep their order and never overlap
-  for (const g of generations) separate(order.get(g)!, x, partnerOf);
-
-  const minX = Math.min(...[...x.values()]);
-  const minGen = Math.min(...generations);
-
-  return people.map((person) => ({
-    id: person.id,
-    person,
-    gen: (gen.get(person.id) ?? 0) - minGen,
-    x: Math.round(x.get(person.id)! - minX),
-    y: ((gen.get(person.id) ?? 0) - minGen) * (CARD_HEIGHT + GAP_Y),
-  }));
-}
-
-/**
- * Push cards apart so none of them overlap, keeping their order.
- *
- * The pass runs left to right and then right to left, so the row keeps its
- * centre of gravity instead of drifting to one side.
- */
-function separate(ids: number[], x: Map<number, number>, partnerOf: Map<number, Set<number>>): void {
-  const gapAfter = (i: number) => CARD_WIDTH + (partnerOf.get(ids[i])?.has(ids[i + 1]) ? GAP_X : GAP_GROUP);
-
-  for (let i = 1; i < ids.length; i++) {
-    const min = x.get(ids[i - 1])! + gapAfter(i - 1);
-    if (x.get(ids[i])! < min) x.set(ids[i], min);
+    return { nodes, byId, couples: this.couples, children: this.links, labels, expanders, badges, width, height };
   }
 
-  for (let i = ids.length - 2; i >= 0; i--) {
-    const max = x.get(ids[i + 1])! - gapAfter(i);
-    if (x.get(ids[i])! > max) x.set(ids[i], max);
-  }
-}
+  /** Partner bars, and one line per child from their own parents. */
+  private buildLines(byId: Map<number, LayoutNode>) {
+    const drawnCouple = new Map<number, IGenealogyFamily>();
 
-/**
- * Turn the placed cards into the lines between them.
- */
-function buildLinks(nodes: LayoutNode[], families: IGenealogyFamily[]): Layout {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+    for (const family of this.g.families) {
+      const spouses = family.spouses.map((id) => byId.get(id)).filter((n): n is LayoutNode => !!n);
+      if (spouses.length < 2) continue;
 
-  const couples: CoupleLink[] = [];
-  const children: ChildLink[] = [];
+      const [a, b] = spouses;
+      const adjacent = this.shownPartner.get(a.id) === b.id || this.shownPartner.get(b.id) === a.id;
+      if (!adjacent || a.y !== b.y) continue;
 
-  for (const family of families) {
-    const spouses = family.spouses.map((id) => byId.get(id)).filter((n): n is LayoutNode => !!n);
-    const kids = family.children.map((id) => byId.get(id)).filter((n): n is LayoutNode => !!n);
-
-    let joint: { x: number; y: number };
-
-    if (spouses.length >= 2) {
-      // The bar runs between the two partners at the middle of their cards
-      const sorted = [...spouses].sort((a, b) => a.x - b.x);
-      const left = sorted[0];
-      const right = sorted[sorted.length - 1];
-      const y = left.y + CARD_HEIGHT / 2;
-
-      couples.push({
+      const left = a.x < b.x ? a : b;
+      const right = a.x < b.x ? b : a;
+      this.couples.push({
         familyId: family.id,
         x1: left.x + CARD_WIDTH,
         x2: right.x,
-        y,
-        joint: { x: (left.x + CARD_WIDTH + right.x) / 2, y },
+        y: left.y + CARD_HEIGHT / 2,
         divorced: !!family.div_date,
       });
-
-      joint = { x: (left.x + CARD_WIDTH + right.x) / 2, y: left.y + CARD_HEIGHT };
-    } else if (spouses.length === 1) {
-      // A single parent: the line starts at the bottom of their card
-      joint = { x: spouses[0].x + CARD_WIDTH / 2, y: spouses[0].y + CARD_HEIGHT };
-    } else {
-      continue; // siblings without a known parent need no lines
+      drawnCouple.set(family.id, family);
     }
 
-    if (!kids.length) continue;
+    // Every family with children drawn gets its own lines. Families that
+    // share a row of children get their own height for the horizontal
+    // part, so two marriages never share a bar.
+    const busIndex = new Map<number, number>();
 
-    // One shared horizontal bus, so half siblings of two marriages are
-    // visibly two groups rather than one crowd.
-    const busY = Math.min(...kids.map((k) => k.y)) - GAP_Y / 2;
+    for (const family of this.g.families) {
+      const kids = family.children.map((id) => byId.get(id)).filter((n): n is LayoutNode => !!n);
+      const parents = family.spouses.map((id) => byId.get(id)).filter((n): n is LayoutNode => !!n);
+      if (!kids.length || !parents.length) continue;
 
-    for (const kid of kids) {
-      const kx = kid.x + CARD_WIDTH / 2;
-      children.push({
-        familyId: family.id,
-        childId: kid.id,
-        path: `M ${joint.x} ${joint.y} L ${joint.x} ${busY} L ${kx} ${busY} L ${kx} ${kid.y}`,
-      });
+      // Only children drawn on the next row below these parents
+      const parentRow = Math.max(...parents.map((p) => p.gen));
+      const row = kids.filter((k) => k.gen === parentRow + 1);
+      if (!row.length) continue;
+
+      let joint: { x: number; y: number };
+      if (drawnCouple.has(family.id)) {
+        const xs = parents.map((p) => p.x);
+        joint = { x: (Math.min(...xs) + Math.max(...xs) + CARD_WIDTH) / 2, y: parents[0].y + CARD_HEIGHT / 2 };
+      } else {
+        // The one parent drawn here; with both drawn apart, the nearer one
+        const parent = parents.find((p) => this.withChildren.has(p.id)) ?? parents[0];
+        joint = { x: parent.x + CARD_WIDTH / 2, y: parent.y + CARD_HEIGHT };
+      }
+
+      const index = busIndex.get(parentRow) ?? 0;
+      busIndex.set(parentRow, index + 1);
+      const busY = row[0].y - GAP_Y / 2 + ((index % 3) - 1) * 8;
+
+      for (const kid of row) {
+        const kx = kid.x + CARD_WIDTH / 2;
+        this.links.push({
+          familyId: family.id,
+          childId: kid.id,
+          path: `M ${joint.x} ${joint.y} L ${joint.x} ${busY} L ${kx} ${busY} L ${kx} ${kid.y}`,
+        });
+      }
     }
   }
-
-  const width = nodes.length ? Math.max(...nodes.map((n) => n.x)) + CARD_WIDTH : 0;
-  const height = nodes.length ? Math.max(...nodes.map((n) => n.y)) + CARD_HEIGHT : 0;
-
-  return { nodes, byId, couples, children, width, height };
 }
 
-/** Parents of each person, from the families they are a child of. */
-function buildParents(families: IGenealogyFamily[]): Map<number, number[]> {
-  const out = new Map<number, number[]>();
+// ---------------------------------------------------------------- helpers
 
-  for (const family of families) {
-    for (const child of family.children) {
-      out.set(child, [...(out.get(child) ?? []), ...family.spouses]);
-    }
-  }
-
-  return out;
+function unitWidth(unit: Unit): number {
+  return coupleWidth(unit.partner !== null ? 2 : 1);
 }
 
-/** Children of each person, across all their families. */
-function buildChildren(families: IGenealogyFamily[]): Map<number, number[]> {
-  const out = new Map<number, number[]>();
+function coupleWidth(count: number): number {
+  return count > 1 ? 2 * CARD_WIDTH + GAP_X : CARD_WIDTH;
+}
 
-  for (const family of families) {
-    for (const spouse of family.spouses) {
-      out.set(spouse, [...(out.get(spouse) ?? []), ...family.children]);
-    }
-  }
+function childrenWidth(unit: Unit): number {
+  let width = 0;
+  unit.groups.forEach((group, i) => {
+    if (i > 0) width += GAP_GROUP;
+    group.kids.forEach((kid, j) => {
+      if (j > 0) width += GAP_X;
+      width += kid.width;
+    });
+  });
+  return width;
+}
 
-  return out;
+/** Labels of a row's groups sit in the gap above it. */
+function labelAbove(gen: number): number {
+  return gen * (CARD_HEIGHT + GAP_Y) - 22;
+}
+
+/** Labels of ancestor couples sit just below them. */
+function labelBelow(gen: number): number {
+  return gen * (CARD_HEIGHT + GAP_Y) + CARD_HEIGHT + 20;
+}
+
+/** Oldest first; people without a year keep their place at the end. */
+function sortByBirth(people: IGenealogyPerson[]): IGenealogyPerson[] {
+  return people
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => (a.p.birth.y ?? 9999) - (b.p.birth.y ?? 9999) || a.i - b.i)
+    .map(({ p }) => p);
 }

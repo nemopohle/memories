@@ -12,6 +12,15 @@
         <path v-for="(link, index) of view.children" :key="`k${index}`" class="edge child" :d="link.path" />
       </svg>
 
+      <div
+        v-for="label of view.labels"
+        :key="label.key"
+        class="group-label"
+        :style="{ left: `${label.x}px`, top: `${label.y}px` }"
+      >
+        {{ labelText(label) }}
+      </div>
+
       <PersonCard
         v-for="node of view.nodes"
         :key="node.id"
@@ -19,8 +28,38 @@
         :x="node.x"
         :y="node.y"
         :focused="node.id === focusId"
+        :class="{ 'is-center': node.id === centerOf }"
         @click="emit('select', $event)"
       />
+
+      <button
+        v-for="item of view.expanders"
+        :key="`e${item.id}${item.dir}`"
+        type="button"
+        class="expander"
+        :class="item.dir"
+        :style="{ left: `${item.x}px`, top: `${item.y}px` }"
+        :title="expanderTitle(item)"
+        :aria-label="expanderTitle(item)"
+        @click.stop="onExpander(item)"
+      >
+        <ChevronUpIcon v-if="item.dir === 'up'" :size="18" />
+        <ChevronDownIcon v-else :size="18" />
+      </button>
+
+      <button
+        v-for="badge of view.badges"
+        :key="`b${badge.id}`"
+        type="button"
+        class="partner-badge"
+        :style="{ left: `${badge.x}px`, top: `${badge.y}px` }"
+        :title="badgeTitle(badge)"
+        :aria-label="badgeTitle(badge)"
+        @click.stop="onBadge(badge)"
+      >
+        <AccountMultipleIcon :size="14" />
+        +{{ badge.count }}
+      </button>
     </div>
 
     <div class="controls">
@@ -67,7 +106,20 @@ import PlusIcon from 'vue-material-design-icons/MagnifyPlusOutline.vue';
 import MinusIcon from 'vue-material-design-icons/MagnifyMinusOutline.vue';
 import FitIcon from 'vue-material-design-icons/FitToPageOutline.vue';
 
-import { CARD_HEIGHT, CARD_WIDTH, layout, type Layout } from './layout';
+import ChevronUpIcon from 'vue-material-design-icons/ChevronUp.vue';
+import ChevronDownIcon from 'vue-material-design-icons/ChevronDown.vue';
+import AccountMultipleIcon from 'vue-material-design-icons/AccountMultiple.vue';
+
+import {
+  CARD_HEIGHT,
+  CARD_WIDTH,
+  defaultFocus,
+  layout,
+  type Expander,
+  type GroupLabel,
+  type Layout,
+  type PartnerBadge,
+} from './layout';
 
 const MIN_SCALE = 0.15;
 const MAX_SCALE = 2.5;
@@ -80,26 +132,24 @@ const props = withDefaults(
   defineProps<{
     people: IGenealogyPerson[];
     families: IGenealogyFamily[];
-    /** Person the view is centred on and highlighted */
+    /** Person selected and highlighted */
     focusId?: number;
     /**
-     * Person the drawing is built around.
-     *
-     * Deliberately separate from the selection: the anchor decides the shape
-     * of the whole tree, so it may only change when the data does. If it
-     * followed every click, opening somebody would rearrange the tree under
-     * the reader's eyes.
+     * Person the drawing is built around: their ancestors above, siblings
+     * beside and children below. 0 picks the home person of the tree.
      */
-    rootId?: number;
+    centerId?: number;
   }>(),
   {
     focusId: 0,
-    rootId: 0,
+    centerId: 0,
   },
 );
 
 const emit = defineEmits<{
   select: [person: IGenealogyPerson];
+  /** The reader asked to move the middle of the tree to a person */
+  center: [person: IGenealogyPerson];
 }>();
 
 const viewport = useTemplateRef<HTMLElement>('viewport');
@@ -113,16 +163,98 @@ const pointers = new Map<number, { x: number; y: number }>();
 let dragFrom: { x: number; y: number; offsetX: number; offsetY: number } | null = null;
 let pinchFrom: { distance: number; scale: number } | null = null;
 
+/** Branches the reader opened, and partners they switched to. */
+const expandedUp = ref(new Set<number>());
+const expandedDown = ref(new Set<number>());
+const partnerFamily = ref(new Map<number, number>());
+
+/** The person actually in the middle, after falling back to the default. */
+const centerOf = computed((): number => {
+  if (props.centerId && props.people.some((p) => p.id === props.centerId)) return props.centerId;
+  return defaultFocus(props.people, props.families) ?? 0;
+});
+
 /**
  * The geometry of the tree.
  *
- * This is a plain computed value: whenever the people or the families
- * change, the layout is recomputed and Vue re-renders. There is no
- * separate lifecycle to keep in sync.
+ * A plain computed value: whenever the people, the person in the middle or
+ * what the reader opened changes, the layout is recomputed.
  */
 const view = computed((): Layout => {
-  return layout(props.people, props.families, props.rootId || null);
+  return layout(props.people, props.families, centerOf.value || null, {
+    expandedUp: expandedUp.value,
+    expandedDown: expandedDown.value,
+    partnerFamily: partnerFamily.value,
+  });
 });
+
+const nameOf = (id: number) => props.people.find((p) => p.id === id)?.name ?? '';
+
+function labelText(label: GroupLabel): string {
+  const name = label.name;
+
+  switch (label.kind) {
+    case 'ancestors':
+      if (label.level === 1) return t('memories', 'Parents of {name}', { name });
+      if (label.level === 2) return t('memories', 'Grandparents of {name}', { name });
+      if (label.level === 3) return t('memories', 'Great-grandparents of {name}', { name });
+      return t('memories', 'Ancestors of {name}', { name });
+    case 'siblings':
+      return t('memories', 'Siblings of {name}', { name });
+    case 'half-siblings':
+      return t('memories', 'Half siblings of {name}', { name });
+    case 'children':
+      return t('memories', 'Children of {name}', { name });
+    case 'children-with':
+      return t('memories', 'Children of {name} with {partner}', { name, partner: label.partner ?? '' });
+    case 'nephews':
+      return t('memories', 'Nieces and nephews of {name}', { name });
+  }
+}
+
+function expanderTitle(item: Expander): string {
+  const name = nameOf(item.id);
+  if (!item.inPlace) return t('memories', 'Show the family of {name}', { name });
+  return item.dir === 'up'
+    ? t('memories', 'Show the parents of {name}', { name })
+    : t('memories', 'Show the children of {name}', { name });
+}
+
+function badgeTitle(badge: PartnerBadge): string {
+  const name = nameOf(badge.id);
+  return badge.inPlace
+    ? t('memories', 'Show another partner of {name}', { name })
+    : t('memories', 'Show the family of {name}', { name });
+}
+
+function moveTo(id: number) {
+  const person = props.people.find((p) => p.id === id);
+  if (person) emit('center', person);
+}
+
+function onExpander(item: Expander) {
+  if (!item.inPlace) return moveTo(item.id);
+
+  const set = item.dir === 'up' ? expandedUp : expandedDown;
+  set.value = new Set([...set.value, item.id]);
+}
+
+/** Show the next partner of a person, in file order. */
+function onBadge(badge: PartnerBadge) {
+  if (!badge.inPlace) return moveTo(badge.id);
+
+  const families = props.families.filter(
+    (f) =>
+      f.spouses.includes(badge.id) && f.spouses.some((s) => s !== badge.id && props.people.some((p) => p.id === s)),
+  );
+  if (families.length < 2) return;
+
+  const current = partnerFamily.value.get(badge.id) ?? families[0].id;
+  const index = families.findIndex((f) => f.id === current);
+  const next = families[(index + 1) % families.length];
+
+  partnerFamily.value = new Map([...partnerFamily.value, [badge.id, next.id]]);
+}
 
 const canvasStyle = computed((): Record<string, string> => {
   return {
@@ -139,12 +271,14 @@ watch(
   },
 );
 
-watch(
-  () => props.focusId,
-  (id: number) => {
-    if (id) centerOn(id);
-  },
-);
+// A new person in the middle starts from the default view around them,
+// and the view moves to them without changing the zoom.
+watch(centerOf, () => {
+  expandedUp.value = new Set();
+  expandedDown.value = new Set();
+  partnerFamily.value = new Map();
+  nextTick(() => centerOn(centerOf.value));
+});
 
 onMounted(() => {
   nextTick(() => fit());
@@ -174,7 +308,12 @@ function fit() {
   offsetX.value = (el.clientWidth - view.value.width * scale.value) / 2;
   offsetY.value = padding;
 
-  if (props.focusId) centerOn(props.focusId);
+  // The whole tree rarely fits at a readable size; keep the person in the
+  // middle in view
+  if (scale.value < 0.6) {
+    scale.value = Math.min(1, Math.max(0.6, scale.value));
+    centerOn(centerOf.value);
+  }
 }
 
 /** Put one person in the middle of the viewport. */
@@ -227,7 +366,7 @@ function onWheel(event: WheelEvent) {
 
 function onPointerDown(event: PointerEvent) {
   // A click on a card must still reach the card
-  if ((event.target as HTMLElement)?.closest?.('.person-card, .controls')) return;
+  if ((event.target as HTMLElement)?.closest?.('.person-card, .controls, .expander, .partner-badge')) return;
 
   const el = viewport.value;
   if (!el) return;
@@ -356,6 +495,64 @@ function pointerCentre(): { x: number; y: number } {
         stroke-dasharray: 6 4;
       }
     }
+  }
+
+  .group-label {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 1px 8px;
+    border-radius: 10px;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-text-maxcontrast);
+    background-color: var(--color-background-dark);
+    pointer-events: none;
+  }
+
+  .expander,
+  .partner-badge {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-border-dark);
+    background-color: var(--color-main-background);
+    color: var(--color-main-text);
+    cursor: pointer;
+    box-shadow: 0 1px 3px var(--color-box-shadow);
+
+    &:hover {
+      background-color: var(--color-background-hover);
+    }
+  }
+
+  .expander {
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+
+  .partner-badge {
+    gap: 2px;
+    height: 22px;
+    min-height: 0;
+    padding: 0 6px;
+    margin: 0;
+    border-radius: 11px;
+    font-size: 11px;
+    font-weight: 600;
+    transform: translate(-50%, -50%);
+  }
+
+  :deep(.person-card.is-center) {
+    outline: 3px solid var(--color-primary-element);
+    outline-offset: 2px;
   }
 
   .controls {

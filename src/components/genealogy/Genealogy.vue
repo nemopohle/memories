@@ -95,8 +95,9 @@
               :people="visiblePeople"
               :families="graph.families"
               :focus-id="focusId"
-              :root-id="graphRoot"
+              :center-id="centerId"
               @select="openPerson"
+              @center="centerOn"
             />
           </div>
 
@@ -190,8 +191,9 @@ const setupOpen = ref(false);
 const graph = ref<IGenealogyGraph>({ people: [], families: [], truncated: false } as unknown as IGenealogyGraph);
 const selected = ref<IGenealogyPerson | null>(null);
 const focusId = ref(0);
-/** Person the current graph was loaded around, and is drawn around */
-const graphRoot = ref(0);
+
+/** Person in the middle of the drawing; 0 is the home person of the tree */
+const centerId = ref(0);
 
 /** Height the view may use, measured rather than inherited (see measure) */
 const availableHeight = ref<number | null>(null);
@@ -320,7 +322,7 @@ async function reload() {
   }
 
   if (tree.value) {
-    await Promise.all([loadGraph(), loadConflictCount()]);
+    await Promise.all([loadAroundCenter(), loadConflictCount()]);
   }
 }
 
@@ -330,7 +332,7 @@ function selectTree(next: ITree | null) {
   tree.value = next;
   selected.value = null;
   focusId.value = 0;
-  loadGraph();
+  loadAroundCenter();
   loadConflictCount();
 }
 
@@ -348,7 +350,6 @@ async function loadGraph(rootId?: number) {
 
   try {
     graph.value = await dav.getGraph(tree.value.id, rootId ?? null, GENERATIONS, GENERATIONS);
-    graphRoot.value = rootId ?? 0;
 
     // Keep the open detail panel in sync with the new data
     if (selected.value) {
@@ -375,9 +376,27 @@ async function loadConflictCount() {
   }
 }
 
+/** Open a person's details and move the middle of the tree to them. */
 function openPerson(person: IGenealogyPerson) {
   selected.value = person;
-  focusId.value = person.id;
+  centerOn(person);
+}
+
+function centerKey(): string {
+  return `memories_genealogy_center_${tree.value?.id ?? 0}`;
+}
+
+/**
+ * Load the tree around the person last in the middle of it.
+ *
+ * A large tree only comes as a section, so the section has to be the one
+ * around that person; a small one comes whole either way.
+ */
+async function loadAroundCenter() {
+  centerId.value = Number(localStorage.getItem(centerKey()) || 0);
+
+  await loadGraph();
+  if (graph.value.truncated && centerId.value) await loadGraph(centerId.value);
 }
 
 /**
@@ -389,10 +408,12 @@ function openPerson(person: IGenealogyPerson) {
 async function centerOn(person: IGenealogyPerson) {
   if (graph.value.truncated) {
     await loadGraph(person.id);
-    selected.value = graph.value.people.find((p) => p.id === person.id) ?? person;
+    if (selected.value) selected.value = graph.value.people.find((p) => p.id === person.id) ?? person;
   }
 
   focusId.value = person.id;
+  centerId.value = person.id;
+  localStorage.setItem(centerKey(), String(person.id));
 }
 
 function assign(person: IGenealogyPerson) {
