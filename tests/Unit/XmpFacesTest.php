@@ -14,6 +14,18 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(XmpFaces::class)]
 final class XmpFacesTest extends TestCase
 {
+    public function testPeopleInVideo(): void
+    {
+        self::assertSame([], XmpFaces::parsePeople([]));
+
+        $faces = XmpFaces::parsePeople(['PersonInImage' => ['Thomas Pohle', ' Marc  Lowitz ', 'Thomas Pohle', '']]);
+        self::assertSame(['Thomas Pohle', 'Marc Lowitz'], array_column($faces, 'name'));
+        self::assertSame([0.0, 0.0, 1.0, 1.0], [$faces[0]['x'], $faces[0]['y'], $faces[0]['w'], $faces[0]['h']]);
+
+        // A single person comes as a bare string
+        self::assertSame(['Chilaili'], array_column(XmpFaces::parsePeople(['PersonInImage' => 'Chilaili']), 'name'));
+    }
+
     public function testNoMetadataAtAll(): void
     {
         self::assertSame([], XmpFaces::parse([]));

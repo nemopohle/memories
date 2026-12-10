@@ -88,6 +88,30 @@ final class XmpFaces
     }
 
     /**
+     * People named in a video (`XMP-iptcExt:PersonInImage`).
+     *
+     * A video has no face regions, only the list of who can be seen in it.
+     * Each person gets the whole frame as their "face", so the video shows up
+     * under the person; the cluster previews leave videos out, so such a
+     * frame never becomes a portrait.
+     *
+     * @param array<string, mixed> $exif ExifTool output for a single file
+     *
+     * @return list<array{name: string, x: float, y: float, w: float, h: float}>
+     */
+    public static function parsePeople(array $exif): array
+    {
+        $unique = [];
+        foreach (self::toList($exif['PersonInImage'] ?? null) as $name) {
+            if (null !== ($name = self::cleanName($name))) {
+                $unique[$name] ??= ['name' => $name, 'x' => 0.0, 'y' => 0.0, 'w' => 1.0, 'h' => 1.0];
+            }
+        }
+
+        return array_values($unique);
+    }
+
+    /**
      * Parse MWG regions (`XMP-mwg-rs:RegionInfo`).
      *
      * ExifTool must be running with `-api struct=2` for the structured form to

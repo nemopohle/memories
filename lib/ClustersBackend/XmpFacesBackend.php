@@ -246,6 +246,12 @@ final class XmpFacesBackend extends Backend
         // WHERE these photos are in the user's requested folder recursively
         $query = $this->tq->filterFilecache($query);
 
+        // Previews and portraits are cropped to the face, which a video does
+        // not have: it names who is in it, so it only shows in the timeline
+        if (null !== $limit) {
+            $query->andWhere($query->expr()->neq('m.isvideo', $query->expr()->literal(1)));
+        }
+
         // LIMIT results
         if (-6 === $limit) {
             $this->covers->filterCover(

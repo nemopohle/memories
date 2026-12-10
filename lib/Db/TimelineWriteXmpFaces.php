@@ -51,13 +51,9 @@ trait TimelineWriteXmpFaces
             return;
         }
 
-        // Videos carry no region metadata worth importing
-        if ($isVideo) {
-            return;
-        }
-
         try {
-            $faces = XmpFaces::parse($exif);
+            // Videos carry no regions, only the names of who is in them
+            $faces = $isVideo ? XmpFaces::parsePeople($exif) : XmpFaces::parse($exif);
 
             // A file that is new to the index has nothing to clear, so skip the
             // delete entirely. This keeps indexing a library without any face
