@@ -25,6 +25,7 @@ namespace OCA\Memories\Db;
 use OCA\Memories\Genealogy\ExistingPerson;
 use OCA\Memories\Genealogy\GedcomDocument;
 use OCA\Memories\Genealogy\GedcomIndividual;
+use OCA\Memories\Genealogy\HiddenBranches;
 use OCA\Memories\Genealogy\ReconcilePlan;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -215,7 +216,8 @@ final class GenealogyQuery
     /**
      * List the people of a tree for the mapping table.
      *
-     * @param string $filter One of 'all', 'unmapped', 'mapped', 'inactive'
+     * @param string $filter     One of 'all', 'unmapped', 'mapped', 'inactive'
+     * @param int[]  $excludeIds People to leave out (a hidden branch)
      *
      * @return array{people: list<array<string, mixed>>, total: int}
      */
@@ -225,9 +227,15 @@ final class GenealogyQuery
         string $search = '',
         int $offset = 0,
         int $limit = 100,
+        array $excludeIds = [],
     ): array {
-        $where = static function (IQueryBuilder $query) use ($treeId, $filter, $search): void {
+        $where = static function (IQueryBuilder $query) use ($treeId, $filter, $search, $excludeIds): void {
             $query->where($query->expr()->eq('p.tree_id', $query->createNamedParameter($treeId, IQueryBuilder::PARAM_INT)));
+
+            // People of a hidden branch, for anybody who may not see them
+            if ([] !== $excludeIds) {
+                $query->andWhere($query->expr()->notIn('p.id', $query->createNamedParameter($excludeIds, IQueryBuilder::PARAM_INT_ARRAY)));
+            }
 
             if ('inactive' === $filter) {
                 $query->andWhere($query->expr()->eq('p.active', $query->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)));
@@ -316,18 +324,29 @@ final class GenealogyQuery
      *
      * @return array{people: list<array<string, mixed>>, families: list<array<string, mixed>>, truncated: bool}
      */
-    public function getGraph(int $treeId, ?int $rootId = null, int $up = 3, int $down = 3, int $maxPeople = 1200): array
-    {
+    public function getGraph(
+        int $treeId,
+        ?int $rootId = null,
+        int $up = 3,
+        int $down = 3,
+        int $maxPeople = 1200,
+        array $hiddenAnchors = [],
+        bool $showHidden = false,
+    ): array {
         $families = $this->fetchFamilies($treeId);
         $members = $this->fetchMembers($treeId);
 
         // Group the membership rows by family and by person once, so the
         // traversal below never touches the database again.
-        $byFamily = [];
-        $byPerson = [];
-        foreach ($members as $member) {
-            $byFamily[$member['family_id']][] = $member;
-            $byPerson[$member['person_id']][] = $member;
+        [$byFamily, $byPerson] = self::groupMembers($members);
+
+        // People of hidden branches. Somebody who may not see them never
+        // gets them: they are taken out before the traversal, so they are
+        // neither sent nor used as a bridge to anybody else.
+        $hidden = HiddenBranches::compute($hiddenAnchors, $byFamily, $byPerson);
+        if (!$showHidden && [] !== $hidden) {
+            $members = array_values(array_filter($members, static fn (array $m) => !isset($hidden[$m['person_id']])));
+            [$byFamily, $byPerson] = self::groupMembers($members);
         }
 
         $wanted = null;
@@ -338,6 +357,10 @@ final class GenealogyQuery
         }
 
         $rows = $this->fetchPeopleRows($treeId, activeOnly: true, ids: null === $wanted ? null : array_keys($wanted));
+
+        if (!$showHidden && [] !== $hidden) {
+            $rows = array_values(array_filter($rows, static fn (array $row) => !isset($hidden[(int) $row['id']])));
+        }
 
         if (null === $wanted && \count($rows) > $maxPeople) {
             // No root was given and the tree does not fit: fall back to the
@@ -354,8 +377,13 @@ final class GenealogyQuery
         // to a Memories person has to be attached here. Without this the tree
         // showed an assignment only until the page was reloaded.
         $mappings = $this->fetchMappings($treeId);
+        $anchors = array_flip($hiddenAnchors);
         foreach ($people as &$person) {
             $person['mapping'] = $mappings[$person['id']] ?? null;
+
+            // Only ever set for people allowed to see hidden branches
+            $person['hidden'] = isset($hidden[$person['id']]);
+            $person['hidden_anchor'] = isset($anchors[$person['id']]);
         }
         unset($person);
 
@@ -392,6 +420,24 @@ final class GenealogyQuery
         }
 
         return ['people' => $people, 'families' => $result, 'truncated' => $truncated];
+    }
+
+    /**
+     * Ids of every person a set of hidden anchors takes out of a tree.
+     *
+     * @param int[] $anchors
+     *
+     * @return array<int, true>
+     */
+    public function getHiddenIds(int $treeId, array $anchors): array
+    {
+        if ([] === $anchors) {
+            return [];
+        }
+
+        [$byFamily, $byPerson] = self::groupMembers($this->fetchMembers($treeId));
+
+        return HiddenBranches::compute($anchors, $byFamily, $byPerson);
     }
 
     // ------------------------------------------------------------- mappings
@@ -831,6 +877,25 @@ final class GenealogyQuery
             'restored_count' => \count($plan->reactivated),
             'conflicts_count' => $plan->conflictCount(),
         ];
+    }
+
+    /**
+     * Group membership rows by family and by person.
+     *
+     * @param list<array{family_id: int, person_id: int, role: string, ...}> $members
+     *
+     * @return array{0: array<int, list<array<string, mixed>>>, 1: array<int, list<array<string, mixed>>>}
+     */
+    private static function groupMembers(array $members): array
+    {
+        $byFamily = [];
+        $byPerson = [];
+        foreach ($members as $member) {
+            $byFamily[$member['family_id']][] = $member;
+            $byPerson[$member['person_id']][] = $member;
+        }
+
+        return [$byFamily, $byPerson];
     }
 
     // ---------------------------------------------------------- internals

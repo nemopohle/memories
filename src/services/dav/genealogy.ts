@@ -130,6 +130,19 @@ export async function deleteMapping(personId: number): Promise<IGenealogyPerson>
 }
 
 /**
+ * Hide a person with their partners and ancestors, or show them again.
+ *
+ * Only admins may call this; everybody else stops getting the branch.
+ */
+export async function setHidden(personId: number, hidden: boolean): Promise<void> {
+  if (hidden) {
+    await axios.put(API.GENEALOGY_HIDDEN(personId));
+  } else {
+    await axios.delete(API.GENEALOGY_HIDDEN(personId));
+  }
+}
+
+/**
  * Upload a GEDCOM and get back what it would change.
  *
  * Nothing is written by this call; the file is staged on the server and the

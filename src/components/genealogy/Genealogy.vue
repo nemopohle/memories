@@ -71,6 +71,17 @@
 
         <div class="tree-area" v-else>
           <div class="graph-wrap">
+            <!-- Admins can look at what they hid, everybody else never gets it -->
+            <NcCheckboxRadioSwitch
+              v-if="graph.can_hide && hiddenCount"
+              class="show-hidden"
+              type="switch"
+              :model-value="showHidden"
+              @update:model-value="showHidden = $event"
+            >
+              {{ t('memories', 'Show hidden people ({n})', { n: hiddenCount }) }}
+            </NcCheckboxRadioSwitch>
+
             <div class="notice" v-if="graph.truncated">
               {{
                 t(
@@ -81,7 +92,7 @@
             </div>
 
             <TreeGraph
-              :people="graph.people"
+              :people="visiblePeople"
               :families="graph.families"
               :focus-id="focusId"
               :root-id="graphRoot"
@@ -94,12 +105,14 @@
             class="detail"
             :person="selected"
             :tree="tree"
-            :people="graph.people"
+            :people="visiblePeople"
             :families="graph.families"
+            :can-hide="!!graph.can_hide"
             @close="selected = null"
             @center="centerOn"
             @focus="openPerson"
             @assign="assign"
+            @hide="setHidden"
           />
         </div>
       </template>
@@ -129,6 +142,7 @@ import { computed, onBeforeUnmount, onMounted, onUpdated, ref, useTemplateRef } 
 import NcButton from '@nextcloud/vue/components/NcButton';
 import NcSelect from '@nextcloud/vue/components/NcSelect';
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent';
+import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch';
 
 import XLoadingIcon from '@components/XLoadingIcon.vue';
 
@@ -185,6 +199,22 @@ let observer: ResizeObserver | null = null;
 const conflictCount = ref(0);
 
 const assigning = ref<IGenealogyPerson | null>(null);
+
+/** Admins only: draw the hidden branches too, dimmed */
+const showHidden = ref(false);
+
+/**
+ * The people to draw.
+ *
+ * The server leaves hidden branches out for everybody but admins, so this
+ * filter only matters for them; it is a view setting, not access control.
+ */
+const visiblePeople = computed((): IGenealogyPerson[] => {
+  if (showHidden.value) return graph.value.people;
+  return graph.value.people.filter((p) => !p.hidden);
+});
+
+const hiddenCount = computed((): number => graph.value.people.filter((p) => p.hidden).length);
 
 const bodyStyle = computed((): Record<string, string> => {
   return availableHeight.value === null ? {} : { minHeight: `${availableHeight.value}px` };
@@ -388,6 +418,27 @@ async function applyAssignment(candidate: IMemoriesPerson) {
   }
 }
 
+/** Hide a person with their branch, or show them again (admins only). */
+async function setHidden(person: IGenealogyPerson, hidden: boolean) {
+  try {
+    await dav.setHidden(person.id, hidden);
+
+    // Keep the panel open on somebody still drawn
+    if (hidden && !showHidden.value) selected.value = null;
+
+    await loadGraph(graph.value.truncated ? focusId.value || undefined : undefined);
+
+    showSuccess(
+      hidden
+        ? t('memories', '{name} is hidden with partners and ancestors', { name: person.name })
+        : t('memories', '{name} is shown again', { name: person.name }),
+    );
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not change what is hidden'));
+  }
+}
+
 function onMappingChanged() {
   // The portraits in the tree come from the assignments
   loadGraph(graph.value.truncated ? focusId.value || undefined : undefined);
@@ -490,6 +541,17 @@ function onConflictResolved() {
         z-index: 10;
       }
     }
+  }
+
+  .show-hidden {
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    z-index: 6;
+    padding: 0 10px;
+    border-radius: var(--border-radius-pill, 16px);
+    background: var(--color-main-background);
+    box-shadow: 0 1px 4px var(--color-box-shadow);
   }
 
   .notice {

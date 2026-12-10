@@ -73,6 +73,8 @@ return [
         ['name' => 'Genealogy#person', 'url' => '/api/genealogy/people/{id}', 'verb' => 'GET'],
         ['name' => 'Genealogy#setMapping', 'url' => '/api/genealogy/people/{id}/mapping', 'verb' => 'PUT'],
         ['name' => 'Genealogy#deleteMapping', 'url' => '/api/genealogy/people/{id}/mapping', 'verb' => 'DELETE'],
+        ['name' => 'Genealogy#hidePerson', 'url' => '/api/genealogy/people/{id}/hidden', 'verb' => 'PUT'],
+        ['name' => 'Genealogy#showPerson', 'url' => '/api/genealogy/people/{id}/hidden', 'verb' => 'DELETE'],
         ['name' => 'Genealogy#resolveConflict', 'url' => '/api/genealogy/conflicts/{id}/resolve', 'verb' => 'POST'],
 
         ['name' => 'Clusters#list', 'url' => '/api/clusters/{backend}', 'verb' => 'GET'],

@@ -38,6 +38,8 @@ use OCP\Files\AppData\IAppDataFactory;
 use OCP\Files\Folder;
 use OCP\Files\NotFoundException;
 use OCP\Files\SimpleFS\ISimpleFolder;
+use OCP\IAppConfig;
+use OCP\IGroupManager;
 
 /**
  * Family trees, and who is allowed to see them.
@@ -69,6 +71,8 @@ final class Genealogy
         private IAppDataFactory $appDataFactory,
         private SystemConfig $systemConfig,
         private Util $util,
+        private IAppConfig $appConfig,
+        private IGroupManager $groupManager,
     ) {}
 
     // ---------------------------------------------------------- permissions
@@ -252,6 +256,84 @@ final class Genealogy
             ?? throw Exceptions::NotFound("person {$personId}");
 
         return ['person' => $person, 'tree' => $this->assertRead($person['tree_id'])];
+    }
+
+    // ------------------------------------------------------ hidden branches
+
+    /**
+     * Whether the current user may hide branches and see hidden ones.
+     *
+     * Hiding is meant to tidy the tree for the whole family, so it is left
+     * to the Nextcloud admins rather than to everybody who can write in the
+     * archive.
+     */
+    public function canHide(): bool
+    {
+        return $this->groupManager->isAdmin($this->util->getUID());
+    }
+
+    /**
+     * The people an admin hid in a tree, each with their branch.
+     *
+     * Stored in the app config, keyed by tree, so it survives every GEDCOM
+     * update: it names permanent person ids, never cross references.
+     *
+     * @return int[]
+     */
+    public function getHiddenAnchors(int $treeId): array
+    {
+        $raw = $this->appConfig->getValueString(Application::APPNAME, self::hiddenKey($treeId), '[]');
+        $ids = json_decode($raw, true);
+
+        return \is_array($ids) ? array_values(array_unique(array_map('intval', $ids))) : [];
+    }
+
+    /**
+     * Ids of every person the current user may not see in a tree.
+     *
+     * Empty for admins, who see hidden people marked instead.
+     *
+     * @return array<int, true>
+     */
+    public function hiddenForCurrentUser(int $treeId): array
+    {
+        if ($this->canHide()) {
+            return [];
+        }
+
+        return $this->query->getHiddenIds($treeId, $this->getHiddenAnchors($treeId));
+    }
+
+    /**
+     * Hide or show a person together with their branch.
+     */
+    public function setHidden(int $personId, bool $hidden): void
+    {
+        if (!$this->canHide()) {
+            throw Exceptions::Forbidden('only admins can hide people');
+        }
+
+        ['person' => $person] = $this->assertPerson($personId);
+        $treeId = (int) $person['tree_id'];
+
+        $anchors = array_values(array_filter($this->getHiddenAnchors($treeId), static fn (int $id) => $id !== $personId));
+        if ($hidden) {
+            $anchors[] = $personId;
+        }
+
+        if ([] === $anchors) {
+            $this->appConfig->deleteKey(Application::APPNAME, self::hiddenKey($treeId));
+        } else {
+            $this->appConfig->setValueString(Application::APPNAME, self::hiddenKey($treeId), json_encode($anchors));
+        }
+    }
+
+    /**
+     * Forget the hidden people of a tree that is being deleted.
+     */
+    public function clearHidden(int $treeId): void
+    {
+        $this->appConfig->deleteKey(Application::APPNAME, self::hiddenKey($treeId));
     }
 
     // -------------------------------------------------------------- import
@@ -520,6 +602,11 @@ final class Genealogy
     public function plan(int $treeId, GedcomDocument $doc): ReconcilePlan
     {
         return Reconciler::reconcile($this->query->getPeopleForReconcile($treeId), $doc);
+    }
+
+    private static function hiddenKey(int $treeId): string
+    {
+        return "genealogy_hidden_{$treeId}";
     }
 
     /**

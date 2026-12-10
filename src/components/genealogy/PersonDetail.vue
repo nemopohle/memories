@@ -77,6 +77,20 @@
       </div>
     </div>
 
+    <div class="hiding" v-if="canHide">
+      <p class="note" v-if="person.hidden && !person.hidden_anchor">
+        {{ t('memories', 'Hidden because a relative was hidden with their branch.') }}
+      </p>
+      <NcButton v-if="person.hidden_anchor" variant="secondary" @click="emit('hide', person, false)">
+        <template #icon><EyeIcon :size="18" /></template>
+        {{ t('memories', 'Show again') }}
+      </NcButton>
+      <NcButton v-else-if="!person.hidden" variant="secondary" @click="emit('hide', person, true)">
+        <template #icon><EyeOffIcon :size="18" /></template>
+        {{ t('memories', 'Hide with partners and ancestors') }}
+      </NcButton>
+    </div>
+
     <div class="footer">
       <NcButton variant="tertiary" @click="emit('center', person)">
         {{ t('memories', 'Centre the tree here') }}
@@ -99,6 +113,8 @@ import type { IGenealogyFamily, IGenealogyPerson, ITree } from '@typings';
 import CloseIcon from 'vue-material-design-icons/Close.vue';
 import ImageIcon from 'vue-material-design-icons/Image.vue';
 import AccountIcon from 'vue-material-design-icons/Account.vue';
+import EyeIcon from 'vue-material-design-icons/Eye.vue';
+import EyeOffIcon from 'vue-material-design-icons/EyeOff.vue';
 
 defineOptions({
   name: 'PersonDetail',
@@ -111,12 +127,15 @@ const props = withDefaults(
     /** Everybody currently in the graph, to resolve relations against */
     people?: IGenealogyPerson[];
     families?: IGenealogyFamily[];
+    /** The user may hide branches (Nextcloud admins) */
+    canHide?: boolean;
   }>(),
   {
     person: null,
     tree: null,
     people: () => [],
     families: () => [],
+    canHide: false,
   },
 );
 
@@ -125,6 +144,7 @@ const emit = defineEmits<{
   center: [person: IGenealogyPerson];
   focus: [person: IGenealogyPerson];
   assign: [person: IGenealogyPerson];
+  hide: [person: IGenealogyPerson, hidden: boolean];
 }>();
 
 const router = useRouter();
@@ -331,6 +351,13 @@ function lifeOf(person: IGenealogyPerson): string {
         }
       }
     }
+  }
+
+  .hiding {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
   }
 
   .footer {

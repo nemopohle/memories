@@ -4,6 +4,7 @@
     :class="{
       'is-mapped': !!person.mapping,
       'is-inactive': !person.active,
+      'is-hidden': !!person.hidden,
       'is-focused': focused,
       [`sex-${sexClass}`]: true,
     }"
@@ -191,6 +192,12 @@ watch(
   &.is-inactive {
     opacity: 0.55;
     border-style: dashed;
+  }
+
+  // Only admins see hidden people, and only when they ask to
+  &.is-hidden {
+    opacity: 0.4;
+    border-style: dotted;
   }
 
   // A quiet hint, not a statement about the person

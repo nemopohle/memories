@@ -145,6 +145,10 @@ export class API {
     return gen(`${BASE}/genealogy/people/{id}/mapping`, { id });
   }
 
+  static GENEALOGY_HIDDEN(id: number) {
+    return gen(`${BASE}/genealogy/people/{id}/hidden`, { id });
+  }
+
   static GENEALOGY_MEMORIES_PEOPLE() {
     return gen(`${BASE}/genealogy/memories-people`);
   }

@@ -70,6 +70,10 @@ declare module '@typings' {
     data: Record<string, any>;
     /** The Memories person this is connected to, if any */
     mapping: IPersonMapping | null;
+    /** Part of a hidden branch; only admins ever get such people */
+    hidden?: boolean;
+    /** Hidden by an admin directly, which also hides their branch */
+    hidden_anchor?: boolean;
   };
 
   /** A partnership and its children */
@@ -91,6 +95,8 @@ declare module '@typings' {
     families: IGenealogyFamily[];
     /** True when the tree was too large to send in one piece */
     truncated: boolean;
+    /** Whether the user may hide branches (Nextcloud admins) */
+    can_hide?: boolean;
   };
 
   /** A Memories person that can be mapped to */

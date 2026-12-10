@@ -119,6 +119,7 @@ final class GenealogyController extends ApiController
         return $this->util->guardEx(function () use ($id) {
             $this->service()->assertWrite($id);
             $this->query()->deleteTree($id);
+            $this->service()->clearHidden($id);
 
             return new Http\JSONResponse([], Http::STATUS_OK);
         });
@@ -145,16 +146,27 @@ final class GenealogyController extends ApiController
                 }
             }
 
+            $canHide = $this->service()->canHide();
+            $anchors = $this->service()->getHiddenAnchors($id);
+
+            // A hidden person cannot be the centre for somebody who may not see them
+            if ($root > 0 && !$canHide && isset($this->query()->getHiddenIds($id, $anchors)[$root])) {
+                throw Exceptions::NotFound("person {$root}");
+            }
+
             $graph = $this->query()->getGraph(
                 treeId: $id,
                 rootId: $root > 0 ? $root : null,
                 up: max(0, min($up, 12)),
                 down: max(0, min($down, 12)),
+                hiddenAnchors: $anchors,
+                showHidden: $canHide,
             );
 
             return new Http\JSONResponse([
                 'tree' => $tree,
                 ...$graph,
+                'can_hide' => $canHide,
             ], Http::STATUS_OK);
         });
     }
@@ -181,7 +193,8 @@ final class GenealogyController extends ApiController
                 throw Exceptions::BadRequest('Invalid parameter filter');
             }
 
-            $page = $this->query()->listPeople($id, $filter, $search, $offset, $limit);
+            $hidden = array_keys($this->service()->hiddenForCurrentUser($id));
+            $page = $this->query()->listPeople($id, $filter, $search, $offset, $limit, $hidden);
 
             return new Http\JSONResponse([
                 ...$page,
@@ -201,7 +214,39 @@ final class GenealogyController extends ApiController
         return $this->util->guardEx(function () use ($id) {
             ['person' => $person, 'tree' => $tree] = $this->service()->assertPerson($id);
 
+            // Answer exactly as for a person that does not exist
+            if (isset($this->service()->hiddenForCurrentUser((int) $tree['id'])[$id])) {
+                throw Exceptions::NotFound("person {$id}");
+            }
+
             return new Http\JSONResponse(['person' => $person, 'tree' => $tree], Http::STATUS_OK);
+        });
+    }
+
+    /**
+     * Hide a person together with their partners and ancestors.
+     *
+     * No NoAdminRequired: Nextcloud lets only admins call this. Everybody
+     * else no longer gets the people of the branch from any endpoint.
+     */
+    public function hidePerson(int $id): Http\Response
+    {
+        return $this->util->guardEx(function () use ($id) {
+            $this->service()->setHidden($id, true);
+
+            return new Http\JSONResponse([], Http::STATUS_OK);
+        });
+    }
+
+    /**
+     * Show a hidden person and their branch again (admins only).
+     */
+    public function showPerson(int $id): Http\Response
+    {
+        return $this->util->guardEx(function () use ($id) {
+            $this->service()->setHidden($id, false);
+
+            return new Http\JSONResponse([], Http::STATUS_OK);
         });
     }
 
