@@ -56,12 +56,7 @@ export async function deleteTree(id: number): Promise<void> {
  * With a root person the server sends only the given number of generations
  * around them, which is what keeps a tree of a few thousand people usable.
  */
-export async function getGraph(
-  id: number,
-  root?: number | null,
-  up = 4,
-  down = 4,
-): Promise<IGenealogyGraph> {
+export async function getGraph(id: number, root?: number | null, up = 4, down = 4): Promise<IGenealogyGraph> {
   const url = API.Q(API.GENEALOGY_GRAPH(id), { root: root || undefined, up, down });
   const res = await axios.get<IGenealogyGraph>(url);
   return res.data;
