@@ -13,7 +13,7 @@
       Some routes may desire to skip everything inside and only show their
       own content view. Enlist these routes here.
     -->
-    <router-view v-if="routeIsNxSetup" />
+    <router-view v-if="routeIs.NxSetup" />
 
     <!--
       Timline path is not set: short circuit and only show the first start.
@@ -24,19 +24,19 @@
 
     <!-- Render the actual app when configuration has been loaded -->
     <template v-else-if="!isConfigUnknown">
-      <NcAppNavigation v-if="showNavigation">
+      <NcAppNavigation v-if="showNavigation" :aria-label="t('memories', 'Navigation')">
         <template #list>
           <NcAppNavigationItem
             v-for="item in navItems"
             :key="item.name"
             :to="{ name: item.name }"
             :name="item.title"
-            :active="$route.name === item.name"
+            :active="isNavActive(item.name)"
             @click="linkClick"
             exact
           >
             <template #icon>
-              <component :is="item.icon" slot="icon" :size="20" />
+              <component :is="item.icon" :size="20" />
             </template>
           </NcAppNavigationItem>
         </template>
@@ -44,7 +44,9 @@
         <template #footer>
           <ul class="app-navigation__settings">
             <NcAppNavigationItem :name="t('memories', 'Settings')" @click="showSettings" href="#ss">
-              <CogIcon slot="icon" :size="20" />
+              <template #icon>
+                <CogIcon :size="20" />
+              </template>
             </NcAppNavigationItem>
           </ul>
         </template>
@@ -53,254 +55,293 @@
       <NcAppContent :allowSwipeNavigation="false">
         <div
           :class="{
-            outer: true,
+            'app-outer': true,
             'router-outlet': true,
-            'remove-gap': removeNavGap,
-            'has-nav': showNavigation,
-            'has-mobile-header': hasMobileHeader,
             'is-native': native,
           }"
         >
-          <router-view />
+          <router-view v-slot="{ Component, route: slotRoute }">
+            <RouteTransition :route-transition="routeTransition">
+              <div
+                :class="{
+                  'route-view': true,
+                  'route-view--map': slotRoute.name === 'map',
+                  'has-nav': showNavigation,
+                }"
+                :key="slotRoute.path"
+              >
+                <component :is="Component" />
+              </div>
+            </RouteTransition>
+          </router-view>
         </div>
 
-        <MobileHeader v-if="hasMobileHeader" />
-        <MobileNav v-if="showNavigation" />
+        <RouteTransition :route-transition="`mobile-nav-${routeTransition}`">
+          <MobileNav v-if="showNavigation" />
+        </RouteTransition>
       </NcAppContent>
 
-      <Settings :open.sync="settingsOpen" />
+      <Settings v-model:open="settingsOpen" />
 
-      <Viewer />
-      <Sidebar />
-
-      <EditMetadataModal />
-      <AddToAlbumModal />
-      <NodeShareModal />
-      <ShareModal />
-      <MoveToFolderModal />
-      <FaceMoveModal />
-      <AlbumShareModal />
-      <UploadModal />
-      <SearchModal />
+      <Teleport to="body">
+        <Viewer />
+        <Sidebar />
+      </Teleport>
     </template>
+
+    <!-- Server config failed to load and nothing is cached -->
+    <NcEmptyContent
+      v-else-if="configStatus.settled"
+      :name="t('memories', 'Failed to load configuration')"
+      :description="configStatus.error ?? undefined"
+    >
+      <template #action>
+        <NcButton @click="reloadWindow">{{ t('memories', 'Reload') }}</NcButton>
+      </template>
+    </NcEmptyContent>
+
+    <EditMetadataModal />
+    <AddToAlbumModal />
+    <NodeShareModal />
+    <ShareModal />
+    <MoveToFolderModal />
+    <FaceMoveModal />
+    <AlbumShareModal />
+    <UploadModal />
+    <SearchModal />
+    <ReindexModal />
   </NcContent>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { computed, onBeforeMount, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { defineAsyncComponent } from 'vue';
 
-import NcContent from '@nextcloud/vue/dist/Components/NcContent.js';
-import NcAppContent from '@nextcloud/vue/dist/Components/NcAppContent.js';
-import NcAppNavigation from '@nextcloud/vue/dist/Components/NcAppNavigation.js';
-const NcAppNavigationItem = () => import('@nextcloud/vue/dist/Components/NcAppNavigationItem.js');
+import NcContent from '@nextcloud/vue/components/NcContent';
+import NcAppContent from '@nextcloud/vue/components/NcAppContent';
+import NcAppNavigation from '@nextcloud/vue/components/NcAppNavigation';
+import NcAppNavigationItem from '@nextcloud/vue/components/NcAppNavigationItem';
+import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent';
+import NcButton from '@nextcloud/vue/components/NcButton';
 
 import { generateUrl } from '@nextcloud/router';
+import { useRouteIs } from '@services/route-is';
+import { useRouteTransition } from '@services/route-transition';
 
-import UserConfig from '@mixins/UserConfig';
-
-import Timeline from '@components/Timeline.vue';
+const FirstStart = defineAsyncComponent(() => import('@components/FirstStart.vue'));
 import Settings from '@components/Settings.vue';
-import FirstStart from '@components/FirstStart.vue';
 import Viewer from '@components/viewer/Viewer.vue';
 import Sidebar from '@components/Sidebar.vue';
 import MobileNav from '@components/MobileNav.vue';
-import MobileHeader from '@components/MobileHeader.vue';
+import RouteTransition from '@components/RouteTransition.vue';
 
 import EditMetadataModal from '@components/modal/EditMetadataModal.vue';
 import AddToAlbumModal from '@components/modal/AddToAlbumModal.vue';
 import NodeShareModal from '@components/modal/NodeShareModal.vue';
 import ShareModal from '@components/modal/ShareModal.vue';
 import MoveToFolderModal from '@components/modal/MoveToFolderModal.vue';
+import ReindexModal from '@components/modal/ReindexModal.vue';
 import FaceMoveModal from '@components/modal/FaceMoveModal.vue';
 import AlbumShareModal from '@components/modal/AlbumShareModal.vue';
 import UploadModal from '@components/modal/UploadModal.vue';
 import SearchModal from '@components/modal/SearchModal.vue';
 
-import * as utils from '@services/utils';
+import * as utils from '@services/utils/common';
 import * as nativex from '@native';
-import staticConfig from '@services/static-config';
+import { translate as t } from '@services/l10n';
+import { uid } from '@services/utils/auth';
+import { config, configStatus, hasVersionChanged } from '@services/user-config';
+import { windowDims } from '@services/viewport';
+import { getPlayableVideoCodecs } from '@services/video/codec';
 
 import CogIcon from 'vue-material-design-icons/Cog.vue';
 
 import { getNavItems, type NavItem } from '@services/nav';
 
-export default defineComponent({
+defineOptions({
   name: 'App',
-  components: {
-    NcContent,
-    NcAppContent,
-    NcAppNavigation,
-    NcAppNavigationItem,
+});
 
-    Timeline,
-    Settings,
-    FirstStart,
-    Viewer,
-    Sidebar,
-    MobileNav,
-    MobileHeader,
-    SearchModal,
+const route = useRoute();
+const routeIs = useRouteIs();
+const routeTransition = useRouteTransition();
 
-    EditMetadataModal,
-    AddToAlbumModal,
-    NodeShareModal,
-    ShareModal,
-    MoveToFolderModal,
-    FaceMoveModal,
-    AlbumShareModal,
-    UploadModal,
+const navItems = ref<NavItem[]>([]);
+const settingsOpen = ref(false);
 
-    CogIcon,
+watch(
+  () => route.params.token,
+  (token?: string | string[]) => {
+    syncSharingToken(token?.toString());
   },
+  { immediate: true },
+);
 
-  mixins: [UserConfig],
+const native = computed((): boolean => {
+  return nativex.has();
+});
 
-  data: () => ({
-    navItems: [] as NavItem[],
-    settingsOpen: false,
-  }),
+const isFirstStart = computed((): boolean => {
+  return !!uid && config.timeline_path === '_empty_' && !routeIs.Public && !route.query.noinit;
+});
 
-  computed: {
-    native(): boolean {
-      return nativex.has();
-    },
+const isConfigUnknown = computed((): boolean => {
+  return config.timeline_path === '_unknown_';
+});
 
-    isFirstStart(): boolean {
-      return this.config.timeline_path === '_empty_' && !this.routeIsPublic && !this.$route.query.noinit;
-    },
+const showNavigation = computed((): boolean => {
+  if (!uid || routeIs.Public || isFirstStart.value) {
+    return false;
+  }
 
-    isConfigUnknown(): boolean {
-      return this.config.timeline_path === '_unknown_';
-    },
+  if (native.value) {
+    // Only show navigation on "main" tabs
+    return routeIs.Base || routeIs.Explore || (routeIs.Albums && !route.params.name);
+  }
 
-    showNavigation(): boolean {
-      if (this.routeIsPublic || this.isFirstStart) {
-        return false;
-      }
+  return true;
+});
 
-      if (this.native) {
-        // Only show navigation on "main" tabs
-        return this.routeIsBase || this.routeIsExplore || (this.routeIsAlbums && !this.$route.params.name);
-      }
+// Register navigation items on config change
+watch(config, refreshNav);
 
-      return true;
-    },
+// Register global functions
+_m.modals.showSettings = showSettings;
 
-    hasMobileHeader(): boolean {
-      return this.native && this.showNavigation && this.routeIsBase;
-    },
+// Warm codec detection for video URLs
+void getPlayableVideoCodecs();
 
-    removeNavGap(): boolean {
-      return this.routeIsMap;
-    },
-  },
+onMounted(() => {
+  refreshNav();
 
-  created() {
-    // No real need to unbind these, as the app is never destroyed
-    const onResize = () => {
-      _m.window.innerWidth = window.innerWidth;
-      _m.window.innerHeight = window.innerHeight;
-      utils.bus.emit('memories:window:resize', null);
-    };
-    window.addEventListener('resize', () => {
-      utils.setRenewingTimeout(this, 'resizeTimer', onResize, 100);
-    });
+  // Store CSS variables modified
+  const root = document.documentElement;
+  const colorPrimary = getComputedStyle(root).getPropertyValue('--color-primary');
+  root.style.setProperty('--color-primary-select-light', `${colorPrimary}40`);
+  root.style.setProperty('--media-brand', colorPrimary);
 
-    // Register navigation items on config change
-    utils.bus.on('memories:user-config-changed', this.refreshNav);
-
-    // Register global functions
-    _m.modals.showSettings = this.showSettings;
-  },
-
-  mounted() {
-    this.refreshNav();
-
-    // Store CSS variables modified
-    const root = document.documentElement;
-    const colorPrimary = getComputedStyle(root).getPropertyValue('--color-primary');
-    root.style.setProperty('--color-primary-select-light', `${colorPrimary}40`);
-    root.style.setProperty('--plyr-color-main', colorPrimary);
-
-    // Set theme color to default
+  // Set theme color to default
+  // Skip on nxsetup and firststart to avoid flashing white on initial setup.
+  if (!routeIs.NxSetup && !isFirstStart.value) {
     nativex.setTheme();
 
-    // Check for native interface
-    if (this.native) {
-      document.documentElement.classList.add('native');
-    }
+    // One-time prompt for media management grant.
+    void nativex.maybeAskManageMedia();
+  }
 
-    // Close navigation by default if init is disabled
-    // This is the case for public folder/album shares
-    if (this.$route.query.noinit) {
-      utils.bus.emit('toggle-navigation', { open: false });
-    }
-  },
+  // Check for native interface
+  if (native.value) {
+    document.documentElement.classList.add('native');
+  }
 
-  async beforeMount() {
-    if ('serviceWorker' in navigator) {
-      // Use the window load event to keep the page load performant
-      window.addEventListener('load', async () => {
-        try {
-          const url = generateUrl('/apps/memories/static/service-worker.js');
-          const registration = await navigator.serviceWorker.register(url, {
-            scope: generateUrl('/apps/memories'),
-          });
-          console.info('SW registered: ', registration);
-
-          // Check for updates
-          if (await staticConfig.versionChanged()) {
-            await registration.update();
-          }
-        } catch (error) {
-          console.error('SW registration failed: ', error);
-        }
-      });
-    } else {
-      console.debug('Service Worker is not enabled on this browser.');
-    }
-  },
-
-  methods: {
-    refreshNav() {
-      this.navItems = getNavItems(this.config);
-    },
-
-    linkClick() {
-      if (_m.window.innerWidth <= 1024) {
-        utils.bus.emit('toggle-navigation', { open: false });
-      }
-    },
-
-    showSettings() {
-      this.settingsOpen = true;
-    },
-  },
+  // Close navigation by default if init is disabled
+  // This is the case for public folder/album shares
+  if (route.query.noinit) {
+    utils.bus.emit('toggle-navigation', { open: false });
+  }
 });
-</script>
 
-<style scoped lang="scss">
-.outer {
-  padding: 0 0 0 44px;
-  height: 100%;
-  width: 100%;
+onBeforeMount(async () => {
+  if ('serviceWorker' in navigator && !nativex.has()) {
+    utils.onDOMLoaded(async () => {
+      try {
+        const url = generateUrl('/apps/memories/static/service-worker.js');
+        const registration = await navigator.serviceWorker.register(url, {
+          scope: generateUrl('/apps/memories'),
+        });
+        console.info('SW registered: ', registration);
 
-  &.remove-gap {
-    // Fill up the whole space, e.g. on map
-    padding: 0;
+        // Check for updates
+        if (await hasVersionChanged()) {
+          await registration.update();
+        }
+      } catch (error) {
+        console.error('SW registration failed: ', error);
+      }
+    });
+  } else {
+    console.debug('Service Worker is not enabled on this browser.');
+  }
+});
+
+function isNavActive(name: string): boolean {
+  switch (name) {
+    case 'albums-list':
+      return routeIs.Albums;
+    case 'recognize-list':
+      return routeIs.Recognize;
+    case 'facerecognition-list':
+      return routeIs.FaceRecognition;
+    case 'xmpfaces-list':
+      return routeIs.XmpFaces;
+    case 'places-list':
+      return routeIs.Places;
+    case 'tags-list':
+      return routeIs.Tags;
+    default:
+      return route.name === name;
   }
 }
 
-@media (max-width: 768px) {
-  .outer {
-    padding: 0px;
+function refreshNav() {
+  navItems.value = getNavItems(config);
+}
+
+function linkClick() {
+  if (windowDims.width <= 1024) {
+    utils.bus.emit('toggle-navigation', { open: false });
+  }
+}
+
+function showSettings() {
+  settingsOpen.value = true;
+}
+
+function reloadWindow() {
+  window.location.reload();
+}
+
+// https://github.com/pulsejet/memories/issues/1634
+function syncSharingToken(token?: string) {
+  document.querySelector('input#sharingToken')?.remove();
+  if (!token) return;
+
+  const el = document.createElement('input');
+  el.id = 'sharingToken';
+  el.type = 'hidden';
+  el.value = token;
+  document.body.appendChild(el);
+}
+</script>
+
+<style scoped lang="scss">
+.app-outer {
+  height: 100%;
+  width: 100%;
+  position: relative;
+  margin: 0;
+
+  .route-view {
+    position: relative;
+    height: 100%;
+    width: 100%;
+    box-sizing: border-box;
+
+    padding-left: 44px;
+    &--map {
+      padding-left: 0; // gap on map left
+    }
+    @media (max-width: 768px) {
+      padding-left: 0;
+    }
   }
 }
 
 ul.app-navigation__settings {
   height: auto !important;
   overflow: hidden !important;
-  padding-top: 0 !important;
+  padding: var(--app-navigation-padding);
   flex: 0 0 auto;
 }
 </style>

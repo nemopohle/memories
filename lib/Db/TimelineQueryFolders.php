@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace OCA\Memories\Db;
 
 use OCP\DB\QueryBuilder\IQueryBuilder;
-use OCP\IDBConnection;
 
 trait TimelineQueryFolders
 {
-    protected IDBConnection $connection;
+    use TimelineQueryBase;
 
     /**
      * Get the previews inside a given TimelineRoot.
@@ -23,7 +22,7 @@ trait TimelineQueryFolders
         $query = $this->connection->getQueryBuilder();
 
         // SELECT all photos
-        $query->select('m.fileid', 'f.etag')->from('memories', 'm');
+        $query->select('m.fileid', 'f.etag', 'm.indexed_at')->from('memories', 'm');
 
         // JOIN with the filecache table
         $query->innerJoin('m', 'filecache', 'f', $query->expr()->eq('m.fileid', 'f.fileid'));
@@ -34,12 +33,13 @@ trait TimelineQueryFolders
         // MAX 4
         $query->setMaxResults(4);
 
-        // FETCH tag previews
-        $rows = $this->executeQueryWithCTEs($query)->fetchAll();
+        // FETCH root previews
+        $rows = $this->executeQueryWithCTEs($query)->fetchAllAssociative();
 
         // Post-process
         foreach ($rows as &$row) {
             $row['fileid'] = (int) $row['fileid'];
+            $row['indexed_at'] = (int) $row['indexed_at'];
         }
 
         return $rows;

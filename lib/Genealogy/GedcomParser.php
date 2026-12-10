@@ -136,7 +136,7 @@ final class GedcomParser
             }
         }
 
-        return GedcomDocument::fromRecords($records, $warnings);
+        return GedcomDocument::fromRecords($records, array_values($warnings));
     }
 
     /**

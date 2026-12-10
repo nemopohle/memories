@@ -1,9 +1,3 @@
-:root {
-  // https://github.com/nextcloud/server/blob/0cd536786b9df555e2e6110f98b41856f0d51313/core/css/apps.scss#L29
-  // This is only used for #content and not actually for the body element
-  --body-height: calc(100% - 50px - var(--body-container-margin));
-}
-
 body {
   overflow: hidden;
 
@@ -15,11 +9,16 @@ body {
 
 // Nextcloud 25+: get rid of gap and border radius at right
 #content-vue {
-  // was var(--body-container-radius)
-  // now set on .app-navigation
-  border-radius: 0;
   width: calc(100% - var(--body-container-margin) * 1); // was *2
   margin-right: 0;
+
+  // Rounded corners only on left.
+  border-radius: 0;
+  &,
+  & > main {
+    border-top-left-radius: var(--body-container-radius);
+    border-bottom-left-radius: var(--body-container-radius);
+  }
 
   // If no navigation remove both margins
   &:not(.has-nav) {
@@ -27,20 +26,12 @@ body {
     margin-left: 0;
   }
 
-  // Prevent content overflow on NC <25
-  max-height: 100vh;
-
   // https://bugs.webkit.org/show_bug.cgi?id=160953
   overflow: visible;
 
   > div.app-navigation {
     // Reduce size of navigation bar
     --app-navigation-max-width: 250px !important;
-    max-width: var(--app-navigation-max-width); // NC <29
-
-    // Rounded corners only on left
-    border-top-left-radius: var(--body-container-radius);
-    border-bottom-left-radius: var(--body-container-radius);
 
     .app-navigation-toggle {
       // Move up to align with back button of top matter
@@ -59,4 +50,10 @@ body {
 // For the padding removal above
 #app-content-vue {
   overflow-x: hidden;
+}
+
+// Full-bleed routes (e.g. first start) opt out of content margins
+#content.no-margins {
+  margin: 0;
+  padding: 0;
 }

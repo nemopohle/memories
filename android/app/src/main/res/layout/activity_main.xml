@@ -11,19 +11,39 @@
         android:layout_height="match_parent"
         tools:context=".MainActivity">
 
-        <androidx.media3.ui.PlayerView
-            android:id="@+id/video_view"
+        <!-- Native images shown through the webview hole. -->
+        <!-- Invisible (not gone) to allow decoding. -->
+        <com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+            android:id="@+id/nativeImageA"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@android:color/black"
-            android:alpha="0.0"
-            app:show_buffering="always"
+            android:visibility="invisible"
+        />
+
+        <!-- Ping-pong counterpart for the view above. -->
+        <com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+            android:id="@+id/nativeImageB"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="invisible"
+        />
+
+        <!-- Native video shown through the webview hole. -->
+        <!-- Invisible (not gone) to keep the surface alive. -->
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/nativeVideo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="invisible"
+            app:surface_type="surface_view"
+            app:use_controller="false"
         />
 
         <WebView
             android:id="@+id/webview"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@android:color/transparent"
             android:soundEffectsEnabled="true"
         />
 

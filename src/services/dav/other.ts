@@ -1,20 +1,39 @@
-import { getFiles } from './base';
 import { generateUrl } from '@nextcloud/router';
-import { showError, showSuccess } from '@nextcloud/dialogs';
+import { showError, showSuccess } from '@services/utils/dialog';
 import axios from '@nextcloud/axios';
 
 import { API } from '@services/API';
 import { translate as t } from '@services/l10n';
+import { routes } from '@services/router';
+import { getFiles } from '@services/dav/base';
+import client from '@services/dav/client';
+import * as xml from '@services/dav/xml';
+import * as utils from '@services/utils/common';
 
+import type { RouteLocationNormalized } from 'vue-router';
 import type { ClusterTypes, IPhoto } from '@typings';
+import type { FileStat, ResponseDataDetailed } from 'webdav';
+import type { AbortOpts } from '@services/utils/abort';
+
+/**
+ * Get the file ID of a path relative to the user's root folder.
+ */
+export async function getFileId(path: string, opts?: AbortOpts): Promise<number> {
+  const res = (await client.stat(`/files/${utils.uid}/${path.replace(/^\/+/, '')}`, {
+    data: xml.propfind(['oc:fileid']),
+    details: true,
+    signal: opts?.signal,
+  })) as ResponseDataDetailed<FileStat>;
+  return Number(res.data.props?.fileid ?? 0);
+}
 
 /**
  * Open the files app with the given photo
  * Opens a new window.
  */
-export async function viewInFolder(photo: IPhoto) {
+export async function viewInFolder(photo: IPhoto, opts: { route: RouteLocationNormalized }) {
   if (!photo) return;
-  const files = await getFiles([photo]);
+  const files = await getFiles([photo], { route: opts.route });
   if (files.length === 0) return;
 
   const url = viewInFolderUrl(files[0]);
@@ -26,12 +45,11 @@ export async function viewInFolder(photo: IPhoto) {
  */
 export function viewInFolderUrl({ filename, fileid }: { filename: string; fileid: number }) {
   // ensure dirPath starts with a slash
-  let dirPath = filename.substring(0, filename.lastIndexOf('/'));
+  let dirPath = filename.slice(0, filename.lastIndexOf('/'));
   if (!dirPath.startsWith('/')) {
     dirPath = `/${dirPath}`;
   }
 
-  /** @todo Doesn't seem to work on Nextcloud 28 */
   return API.Q(generateUrl('/apps/files/'), {
     dir: dirPath,
     scrollto: fileid,
@@ -44,17 +62,18 @@ export function viewInFolderUrl({ filename, fileid }: { filename: string; fileid
  *
  * @param photo The photo to set as the cover
  */
-export async function setClusterCover(photo: IPhoto): Promise<boolean> {
+export async function setClusterCover(photo: IPhoto, opts: { route: RouteLocationNormalized }): Promise<boolean> {
   if (!photo) return false;
 
   // Get cluster type from route name (fragile)
-  const clusterType = _m.route.name as ClusterTypes;
+  const clusterType = opts.route.name as ClusterTypes;
 
   // Get other parameters
   const { fileid } = photo;
-  let { user, name } = _m.route.params;
+  let { user, name } = opts.route.params;
 
-  if ([_m.routes.Recognize.name, _m.routes.Albums.name].includes(_m.route.name ?? String())) {
+  const routeName = opts.route.name?.toString();
+  if (routeName === routes.Recognize.name || routeName === routes.Albums.name) {
     name = `${user}/${name}`;
   }
 

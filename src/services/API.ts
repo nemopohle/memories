@@ -1,4 +1,5 @@
 import { generateUrl } from '@nextcloud/router';
+import router, { routes } from '@services/router';
 import type { ClusterTypes } from '@typings';
 
 const BASE = '/apps/memories/api';
@@ -7,11 +8,11 @@ const gen = generateUrl;
 
 /** Add auth token to this URL */
 function tok(url: string) {
-  const { token } = _m.route.params;
-  switch (_m.route.name) {
-    case _m.routes.FolderShare.name:
+  const token = router.currentRoute.value.params.token as string | undefined;
+  switch (router.currentRoute.value.name) {
+    case routes.FolderShare.name:
       return API.Q(url, { token });
-    case _m.routes.AlbumShare.name:
+    case routes.AlbumShare.name:
       return API.Q(url, { token, albums: token });
   }
   return url;
@@ -20,6 +21,7 @@ function tok(url: string) {
 export const enum DaysFilterType {
   FAVORITES = 'fav',
   VIDEOS = 'vid',
+  PANO = 'pano',
   FOLDER = 'folder',
   ARCHIVE = 'archive',
   ALBUM = 'albums',
@@ -47,7 +49,7 @@ export class API {
 
     // Clean up input
     for (const key of Object.keys(query)) {
-      if (query[key] === undefined || query[key] === null) {
+      if (query[key] == null) {
         continue;
       }
 
@@ -68,7 +70,7 @@ export class API {
     if (!queryString) return url;
 
     // Check if url already has query string
-    if (url.indexOf('?') > -1) {
+    if (url.includes('?')) {
       return `${url}&${queryString}`;
     } else {
       return `${url}?${queryString}`;
@@ -189,6 +191,10 @@ export class API {
     return gen(`${BASE}/archive/{fileid}`, { fileid });
   }
 
+  static TRASH_LIST() {
+    return gen(`${BASE}/trash/list`);
+  }
+
   static IMAGE_PREVIEW(fileid: number) {
     return tok(gen(`${BASE}/image/preview/{fileid}`, { fileid }));
   }
@@ -197,12 +203,20 @@ export class API {
     return tok(gen(`${BASE}/image/multipreview`));
   }
 
+  static TRASH_PREVIEW(fileid: number, x: number | string, y: number | string, a: string) {
+    return gen('/apps/files_trashbin/preview?fileId={fileid}&x={x}&y={y}&a={a}', { fileid, x, y, a });
+  }
+
   static IMAGE_INFO(id: number) {
     return tok(gen(`${BASE}/image/info/{id}`, { id }));
   }
 
   static IMAGE_SETEXIF(id: number) {
     return tok(gen(`${BASE}/image/set-exif/{id}`, { id }));
+  }
+
+  static IMAGE_REINDEX(id: number) {
+    return gen(`${BASE}/image/reindex/{id}`, { id });
   }
 
   static IMAGE_DECODABLE(id: number, etag?: string) {
@@ -217,13 +231,29 @@ export class API {
     return tok(gen(`${BASE}/image/delete/{id}`, { id }));
   }
 
-  static VIDEO_TRANSCODE(fileid: number, file = 'index.m3u8') {
+  static VIDEO_TRANSCODE(fileid: number, file: string, codecs: string[]) {
     return tok(
-      gen(`${BASE}/video/transcode/{client}/{fileid}/{file}`, {
-        client: _m.video.clientId,
-        fileid,
-        file,
-      }),
+      API.Q(
+        gen(`${BASE}/video/transcode/{client}/{fileid}/{file}`, {
+          client: _m.video.clientId,
+          fileid,
+          file,
+        }),
+        { codecs: codecs.length ? codecs.join(',') : undefined },
+      ),
+    );
+  }
+
+  static VIDEO_STORYBOARD(fileid: number, file: string, codecs: string[]) {
+    return tok(
+      API.Q(
+        gen(`${BASE}/video/storyboard/{client}/{fileid}/{file}`, {
+          client: _m.video.clientId,
+          fileid,
+          file,
+        }),
+        { codecs: codecs.length ? codecs.join(',') : undefined },
+      ),
     );
   }
 
@@ -239,8 +269,12 @@ export class API {
     return tok(gen(`${BASE}/download/{handle}`, { handle }));
   }
 
-  static STREAM_FILE(id: number) {
-    return tok(gen(`${BASE}/stream/{id}`, { id }));
+  static DOWNLOAD_ONE(fileid: number) {
+    return tok(API.Q(gen(`${BASE}/stream/{fileid}`, { fileid }), { attachment: true }));
+  }
+
+  static STREAM_FILE(fileid: number) {
+    return tok(gen(`${BASE}/stream/{fileid}`, { fileid }));
   }
 
   static SHARE_LINKS() {
@@ -271,6 +305,10 @@ export class API {
     return gen(`${BASE}/system-status`);
   }
 
+  static RECOGNIZE_API_KEY() {
+    return gen(`${BASE}/recognize/api-key`);
+  }
+
   static FAILURE_LOGS() {
     return gen(`${BASE}/failure-logs`);
   }
@@ -289,5 +327,9 @@ export class API {
 
   static MAP_INIT() {
     return tok(gen(`${BASE}/map/init`));
+  }
+
+  static LENS_SEARCH() {
+    return gen(`${BASE}/lens/search`);
   }
 }

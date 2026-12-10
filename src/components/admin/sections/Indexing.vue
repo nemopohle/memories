@@ -1,5 +1,5 @@
 <template>
-  <div class="admin-section">
+  <div v-if="systemConfig" class="admin-section">
     <h2>{{ $options.title }}</h2>
 
     <template v-if="status">
@@ -56,44 +56,44 @@
         )
       }}
       <NcCheckboxRadioSwitch
-        :checked.sync="config['memories.index.mode']"
+        v-model="systemConfig['memories.index.mode']"
         value="1"
         name="idxm_radio"
         type="radio"
-        @update:checked="update('memories.index.mode')"
+        @update:model-value="update('memories.index.mode')"
         >{{ t('memories', 'Index all media automatically (recommended)') }}
       </NcCheckboxRadioSwitch>
       <NcCheckboxRadioSwitch
-        :checked.sync="config['memories.index.mode']"
+        v-model="systemConfig['memories.index.mode']"
         value="2"
         name="idxm_radio"
         type="radio"
-        @update:checked="update('memories.index.mode')"
+        @update:model-value="update('memories.index.mode')"
         >{{ t('memories', 'Index per-user timeline folders (not recommended)') }}
       </NcCheckboxRadioSwitch>
       <NcCheckboxRadioSwitch
-        :checked.sync="config['memories.index.mode']"
+        v-model="systemConfig['memories.index.mode']"
         value="3"
         name="idxm_radio"
         type="radio"
-        @update:checked="update('memories.index.mode')"
+        @update:model-value="update('memories.index.mode')"
         >{{ t('memories', 'Index a fixed relative path') }}
       </NcCheckboxRadioSwitch>
       <NcCheckboxRadioSwitch
-        :checked.sync="config['memories.index.mode']"
+        v-model="systemConfig['memories.index.mode']"
         value="0"
         name="idxm_radio"
         type="radio"
-        @update:checked="update('memories.index.mode')"
+        @update:model-value="update('memories.index.mode')"
         >{{ t('memories', 'Disable background indexing') }}
       </NcCheckboxRadioSwitch>
 
       <NcTextField
         :label="t('memories', 'Indexing path (relative, all users)')"
         :label-visible="true"
-        :value="config['memories.index.path']"
+        :model-value="systemConfig['memories.index.path']"
         @change="update('memories.index.path', $event.target.value)"
-        v-if="config['memories.index.mode'] === '3'"
+        v-if="systemConfig['memories.index.mode'] === '3'"
       />
     </div>
 
@@ -117,21 +117,31 @@
       <br />
       <br />
 
-      {{ t('memories', 'The file stays the source of truth: rename or remove a person in your photo manager, and the change is applied the next time the file is indexed.') }}
+      {{
+        t(
+          'memories',
+          'The file stays the source of truth: rename or remove a person in your photo manager, and the change is applied the next time the file is indexed.',
+        )
+      }}
 
       <NcCheckboxRadioSwitch
-        :checked.sync="config['memories.xmp_faces.enabled']"
+        v-model="systemConfig['memories.xmp_faces.enabled']"
         type="switch"
-        @update:checked="update('memories.xmp_faces.enabled')"
+        @update:model-value="update('memories.xmp_faces.enabled')"
         >{{ t('memories', 'Import people tagged in file metadata') }}
       </NcCheckboxRadioSwitch>
 
-      <template v-if="config['memories.xmp_faces.enabled']">
-        {{ t('memories', 'Files already indexed are not read again automatically. To import people from your existing photos, run:') }}
+      <template v-if="systemConfig['memories.xmp_faces.enabled']">
+        {{
+          t(
+            'memories',
+            'Files already indexed are not read again automatically. To import people from your existing photos, run:',
+          )
+        }}
         <br />
         <code>occ memories:index --force</code>
 
-        <NcNoteCard v-if="sconfig.recognize_enabled || sconfig.facerecognition_installed" type="info">
+        <NcNoteCard v-if="userConfig.recognize_enabled || userConfig.facerecognition_installed" type="info">
           {{
             t(
               'memories',
@@ -144,27 +154,23 @@
 
     <div>
       {{ t('memories', 'Folders with a ".nomedia" or a ".nomemories" file are always excluded from indexing.') }}
-      {{ t('memories', 'You can optionally use a regular expression to exclude matching paths from being indexed.') }}
-      {{ t('memories', 'For example, to exclude special QNAP folders:') }}
+      {{ t('memories', 'You can optionally exclude specific file or folder names from being indexed.') }}
       <br />
-      <code>\/@(Recycle|eaDir)\/</code>
-      <br />
-      {{ t('memories', 'Or, exclude all files starting with "private-" or "backup-":') }}
-      <br />
-      <code>\/(private|backup)-[^\/]*$</code>
-      <br />
-      {{ t('memories', 'You can use the regex101 website to validate and test the pattern:') }}
-      <a target="_blank" href="https://regex101.com/">
-        {{ t('memories', 'External Link') }}
-      </a>
 
       <NcTextField
         class="regex-field"
-        :label="t('memories', 'Exclude paths matching regular expression')"
+        :label="t('memories', 'Excluded file or folder names (comma-separated)')"
         :label-visible="true"
-        :value.sync="config['memories.index.path.blacklist']"
-        :error="!blacklistRegexValid"
-        @change="blacklistRegexValid && update('memories.index.path.blacklist', $event.target.value)"
+        v-model="blocklistText"
+        @change="update('memories.index.folder.blocklist')"
+      />
+
+      <NcTextField
+        class="regex-field"
+        :label="t('memories', 'Excluded MIME types (comma-separated)')"
+        :label-visible="true"
+        v-model="mimeBlocklistText"
+        @change="update('memories.index.mime.blocklist')"
       />
     </div>
 
@@ -177,7 +183,7 @@
       <br />
       {{ t('memories', 'Run index in parallel with 4 threads:') }}
       <br />
-      <code>bash -c 'for i in {1..4}; do (occ memories:index &amp;); done'</code>
+      <code>bash -c 'trap "kill 0" INT TERM; for i in {1..4}; do (occ memories:index) & done; wait'</code>
       <br />
       {{ t('memories', 'Force re-indexing of all files:') }}
       <br />
@@ -194,37 +200,56 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { computed } from 'vue';
 
-import { translate as t } from '@services/l10n';
+import NcTextField from '@nextcloud/vue/components/NcTextField';
+import NcNoteCard from '@nextcloud/vue/components/NcNoteCard';
+import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch';
+
+import { t } from '@services/l10n';
 import { API } from '@services/API';
+import { config as userConfig } from '@services/user-config';
 
-import AdminMixin from '../AdminMixin';
+import { useAdminContext } from '../admin-context';
 
-export default defineComponent({
+defineOptions({
   name: 'Indexing',
   title: t('memories', 'Media Indexing'),
-  mixins: [AdminMixin],
+});
 
-  data: () => ({ API }),
+const { status, systemConfig, update } = useAdminContext();
 
-  computed: {
-    blacklistRegexValid(): boolean {
-      console.log(this.config['memories.index.path.blacklist']);
-      try {
-        return !!new RegExp(this.config['memories.index.path.blacklist']);
-      } catch {
-        return false;
-      }
-    },
+const blocklistText = computed({
+  get(): string {
+    return (systemConfig.value?.['memories.index.folder.blocklist'] ?? []).join(', ');
+  },
+  set(value: string) {
+    if (!systemConfig.value) return;
+    systemConfig.value['memories.index.folder.blocklist'] = value
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s !== '');
+  },
+});
+
+const mimeBlocklistText = computed({
+  get(): string {
+    return (systemConfig.value?.['memories.index.mime.blocklist'] ?? []).join(', ');
+  },
+  set(value: string) {
+    if (!systemConfig.value) return;
+    systemConfig.value['memories.index.mime.blocklist'] = value
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s !== '');
   },
 });
 </script>
 
 <style scoped lang="scss">
 .regex-field {
-  :deep input {
+  :deep(input) {
     font-family: monospace;
   }
 }

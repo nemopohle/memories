@@ -1,5 +1,6 @@
 import { API } from '@services/API';
-import { getPreviewUrl } from '@services/utils';
+import { routes } from '@services/router';
+import { getPreviewUrl } from '@services/utils/common';
 
 import type { IAlbum, ICluster, IFace, IPhoto, IPlace, ITag } from '@typings';
 
@@ -15,6 +16,19 @@ export const clusterIs = {
     cluster.cluster_type === 'facerecognition' ||
     cluster.cluster_type === 'xmpfaces',
 };
+
+/**
+ * Create dummy placeholder tiles shown while clusters are loading.
+ * @param count number of placeholder tiles to create.
+ */
+export function getPlaceholderClusters(count: number): ICluster[] {
+  return Array.from({ length: count }, (_, idx) => ({
+    cluster_type: 'placeholder' as const,
+    cluster_id: idx,
+    name: String(),
+    count: 0,
+  }));
+}
 
 /**
  * Get the preview URL for a cluster
@@ -53,12 +67,12 @@ export function getClusterPreview(cluster: ICluster, size = 512) {
 /**
  * Get the target route name and params for the cluster
  * @param cluster Cluster object
- * @returns {string} The target route name and params for the cluster
+ * @returns The target route name and params for the cluster
  */
 export function getClusterLinkTarget(cluster: ICluster) {
   if (clusterIs.album(cluster)) {
     const { user, name } = cluster;
-    return { name: _m.routes.Albums.name, params: { user, name } };
+    return { name: routes.Albums.name, params: { user, name } };
   }
 
   if (clusterIs.face(cluster)) {
@@ -71,11 +85,11 @@ export function getClusterLinkTarget(cluster: ICluster) {
     const id = cluster.cluster_id;
     const placeName = cluster.name || id;
     const name = `${id}-${placeName}`;
-    return { name: _m.routes.Places.name, params: { name } };
+    return { name: routes.Places.name, params: { name } };
   }
 
   if (clusterIs.tag(cluster)) {
-    return { name: _m.routes.Tags.name, params: { name: cluster.name } };
+    return { name: routes.Tags.name, params: { name: cluster.name } };
   }
 
   return {};

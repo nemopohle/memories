@@ -45,9 +45,14 @@ final class XmpFacesBackend extends Backend
 {
     use PeopleBackendUtils;
 
+    public const CLUSTER_TYPE = 'xmpfaces';
+
     public function __construct(
         protected TimelineQuery $tq,
         protected IRequest $request,
+        protected Covers $covers,
+        protected SystemConfig $systemConfig,
+        protected Util $util,
     ) {}
 
     #[\Override]
@@ -59,13 +64,13 @@ final class XmpFacesBackend extends Backend
     #[\Override]
     public static function clusterType(): string
     {
-        return 'xmpfaces';
+        return self::CLUSTER_TYPE;
     }
 
     #[\Override]
     public function isEnabled(): bool
     {
-        return (bool) SystemConfig::get('memories.xmp_faces.enabled');
+        return (bool) $this->systemConfig->get('memories.xmp_faces.enabled');
     }
 
     #[\Override]
@@ -163,7 +168,7 @@ final class XmpFacesBackend extends Backend
 
         // SELECT to get all covers
         $query = SQL::materialize($query, 'mxp');
-        Covers::selectCover(
+        $this->covers->selectCover(
             query: $query,
             type: self::clusterType(),
             clusterTable: 'mxp',
@@ -185,7 +190,7 @@ final class XmpFacesBackend extends Backend
         $this->tq->selectEtag($query, SQL::subquery($query, $cfSq), 'cover_etag');
 
         // FETCH all people
-        $people = $this->tq->executeQueryWithCTEs($query)->fetchAll() ?: [];
+        $people = $this->tq->executeQueryWithCTEs($query)->fetchAllAssociative();
 
         // Post process
         foreach ($people as &$row) {
@@ -195,7 +200,7 @@ final class XmpFacesBackend extends Backend
             // These clusters are not owned by anyone, but the people routes carry
             // a user segment. Report the current user so the links resolve; the
             // segment is ignored when the query comes back in.
-            $row['user_id'] = Util::getUID();
+            $row['user_id'] = $this->util->getUID();
         }
 
         return $people;
@@ -243,7 +248,13 @@ final class XmpFacesBackend extends Backend
 
         // LIMIT results
         if (-6 === $limit) {
-            Covers::filterCover($query, self::clusterType(), 'mxf', 'id', 'person_id');
+            $this->covers->filterCover(
+                query: $query,
+                type: self::clusterType(),
+                objectTable: 'mxf',
+                objectTableObjectId: 'id',
+                objectTableClusterId: 'person_id',
+            );
         } elseif (null !== $limit) {
             $query->setMaxResults($limit);
         }
@@ -257,7 +268,7 @@ final class XmpFacesBackend extends Backend
         $query->addOrderBy('m.datetaken', 'DESC');
         $query->addOrderBy('m.fileid', 'DESC'); // tie-breaker
 
-        return $this->tq->executeQueryWithCTEs($query)->fetchAll() ?: [];
+        return $this->tq->executeQueryWithCTEs($query)->fetchAllAssociative();
     }
 
     #[\Override]
@@ -288,6 +299,12 @@ final class XmpFacesBackend extends Backend
     public function getClusterIdFrom(array $photo): int
     {
         return (int) $photo['person_id'];
+    }
+
+    #[\Override]
+    public function setCover(array $photo, bool $manual = false): void
+    {
+        $this->covers->setBackendCover($this, $photo, $manual);
     }
 
     /**

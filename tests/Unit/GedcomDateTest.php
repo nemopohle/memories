@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace OCA\Memories\Tests\Unit;
 
 use OCA\Memories\Genealogy\GedcomDate;
-use PHPUnit\Framework\TestCase;
+use OCA\Memories\Tests\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * @internal
- *
- * @covers \OCA\Memories\Genealogy\GedcomDate
  */
+#[CoversClass(GedcomDate::class)]
 final class GedcomDateTest extends TestCase
 {
     public function testFullDate(): void

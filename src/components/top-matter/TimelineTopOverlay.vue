@@ -1,80 +1,62 @@
 <template>
-  <div class="top-overlay" :style="{ top }" :class="{ show: !!text }">{{ text }}</div>
+  <div class="top-overlay" :class="{ show: !!text }" v-fast-text="text"></div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { ref } from 'vue';
 
-import * as utils from '@services/utils';
+import { vFastText } from '@directives/vFastText';
+import * as utils from '@services/utils/common';
 
-import type { IHeadRow, IPhoto } from '@typings';
+import type { IHeadRow, IRecyclerState, IRow } from '@typings';
 
-export default defineComponent({
+defineOptions({
   name: 'TimelineTopOverlay',
-
-  data: () => ({
-    text: String(),
-    top: String(),
-  }),
-
-  props: {
-    heads: {
-      type: Map as PropType<Map<number, IHeadRow>>,
-      required: true,
-    },
-
-    container: {
-      type: Element,
-      required: false,
-    },
-
-    recycler: {
-      type: Element,
-      required: false,
-    },
-  },
-
-  methods: {
-    refresh() {
-      this.text = this.getText() ?? String();
-    },
-
-    getText() {
-      // Get position of recycler
-      const rrect = this.recycler?.getBoundingClientRect();
-      if (!rrect) return; // ??
-
-      // Get position of container
-      const crect = this.container?.getBoundingClientRect();
-      if (!crect) return; // ??
-      this.top = `${rrect.top - crect.top}px`;
-
-      // Get photo just below the top of the container
-      const elem: any = document
-        .elementsFromPoint(rrect.left + 5, rrect.top + 50)
-        .find((e) => e.classList.contains('p-outer-super'));
-      const overPhoto: IPhoto | null = elem?.__vue__?.data;
-
-      // If no photo is round, no overlay to show
-      if (!overPhoto) return;
-
-      // If this is the first photo, there is an extra condition
-      // to check if the photo is actually above the container
-      if (overPhoto.dispRowNum === 0 && elem.getBoundingClientRect().top > crect.top) {
-        return;
-      }
-
-      // Get the header from the dayid of the photo
-      // Do not show overlay for single-row days
-      const head = this.heads.get(overPhoto.dayid);
-      if (!head || (head.day?.rows?.length ?? 0) <= 1) {
-        return;
-      }
-
-      return utils.getHeadRowName(head);
-    },
-  },
 });
+
+const props = defineProps<{
+  heads: Map<number, IHeadRow>;
+  list: IRow[];
+  beforeHeight: number;
+  recyclerState: IRecyclerState;
+  recycler?: VueRecyclerType | null;
+}>();
+
+const text = ref(String());
+
+function refresh() {
+  text.value = getText() ?? String();
+}
+
+function getText() {
+  if (!props.recycler?.$el || !props.list.length) return;
+
+  // Still over the before slot: nothing to show.
+  if (props.recyclerState.scrollTop < props.beforeHeight + props.recyclerState.startOffset) return;
+
+  // Row at the top edge (offsets exclude the before slot).
+  const topRowIdx = props.recycler.findItemIndex(props.recyclerState.scrollTop - props.beforeHeight);
+  const topRow = props.list[topRowIdx];
+  if (!topRow) return;
+
+  // Only photo rows get an overlay.
+  if (topRow.type !== 1) return;
+
+  // Avoid barely-visible rows, must have minimum height.
+  const belowIdx = props.recycler.findItemIndex(50 + props.recyclerState.scrollTop - props.beforeHeight);
+  const belowRow = props.list[belowIdx];
+  if (belowRow?.dayId !== topRow.dayId) return;
+
+  // Do not show overlay for single-row days.
+  const head = props.heads.get(topRow.dayId);
+  if (!head || (head.day?.rows?.length ?? 0) <= 1) {
+    return;
+  }
+
+  return utils.getHeadRowName(head);
+}
+
+defineExpose({ refresh });
 </script>
 
 <style lang="scss" scoped>

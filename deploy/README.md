@@ -24,6 +24,18 @@ nor the "Update" button in the app settings replaces the fork with upstream
 Memories. For the same reason the app is also copied in the `pre-upgrade`
 hook, before a new Nextcloud version updates its apps.
 
+## Upgrading from the 8.x fork to the v11 port
+
+The v11 port (branch `port/upstream-v11`) runs upstream's database
+migrations (Version900001 to Version900008), which cannot be undone, so try it
+on a copy of the data first. The fork's own migrations were renumbered to
+`Version1101400…` (xmpfaces) and `Version1101401…` (genealogy); they run again
+once but only create tables that are missing, so existing data is untouched.
+
+After the upgrade, existing previews of RAW/AVIF files and the new VIPS
+previews may need "Refresh metadata" or `occ memories:index --force`; see
+upstream's CHANGELOG for v9 to v11.
+
 ## Moving from the old server
 
 `deploy/migrate-from-old-server.sh` copies database and files from the old

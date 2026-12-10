@@ -52,6 +52,8 @@ final class Documents
     public function __construct(
         ICacheFactory $cacheFactory,
         private IPreview $preview,
+        private SystemConfig $systemConfig,
+        private Util $util,
     ) {
         $this->rootCache = $cacheFactory->createLocal('memories:documents');
     }
@@ -61,7 +63,7 @@ final class Documents
      */
     public static function folderName(): string
     {
-        $name = trim((string) SystemConfig::get('memories.documents.folder_name'));
+        $name = trim((string) \OCP\Server::get(SystemConfig::class)->get('memories.documents.folder_name'));
 
         return '' !== $name ? $name : 'Dokumente';
     }
@@ -94,7 +96,7 @@ final class Documents
     public static function mimetypes(): array
     {
         /** @var array<array-key, mixed> $mimes */
-        $mimes = SystemConfig::get('memories.documents.mimetypes');
+        $mimes = \OCP\Server::get(SystemConfig::class)->get('memories.documents.mimetypes');
 
         $mimes = array_values(array_filter(array_map(
             static fn (mixed $mime) => \is_string($mime) ? trim($mime) : '',
@@ -239,7 +241,7 @@ final class Documents
      */
     public function getRootPaths(): array
     {
-        $uid = Util::getUID();
+        $uid = $this->util->getUID();
         $userFolder = $this->userFolder();
         $name = self::folderName();
 
@@ -247,7 +249,7 @@ final class Documents
         // deliberately limited to these; we never scan the whole account.
         $tops = [];
         $etag = "{$uid}:{$name}";
-        foreach (Util::getTimelinePaths($uid) as $path) {
+        foreach ($this->systemConfig->getTimelinePaths($uid) as $path) {
             try {
                 $node = $userFolder->get($path);
             } catch (NotFoundException) {
@@ -273,7 +275,7 @@ final class Documents
             0,
             0,
             [],
-            Util::getUser(),
+            $this->util->getUser(),
         );
 
         /** @var string[] $paths */
@@ -333,7 +335,7 @@ final class Documents
      */
     private function userFolder(): Folder
     {
-        return $this->userFolderCache ??= Util::getUserFolder();
+        return $this->userFolderCache ??= $this->util->getUserFolder();
     }
 
     /**
@@ -392,7 +394,7 @@ final class Documents
             $limit,
             $offset,
             [new SearchOrder(ISearchOrder::DIRECTION_DESCENDING, 'mtime')],
-            Util::getUser(),
+            $this->util->getUser(),
         );
     }
 

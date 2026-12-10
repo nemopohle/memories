@@ -1,5 +1,5 @@
 <template>
-  <div class="admin-section">
+  <div v-if="systemConfig" class="admin-section">
     <h3>{{ $options.title }}</h3>
 
     <p>
@@ -26,28 +26,38 @@
 
       <NcNoteCard
         :type="vaapiStatusType"
-        v-if="status && enableTranscoding && !config['memories.vod.external'] && config['memories.vod.vaapi']"
+        v-if="
+          status && enableTranscoding && !systemConfig['memories.vod.external'] && systemConfig['memories.vod.vaapi']
+        "
       >
         {{ vaapiStatusText }}
       </NcNoteCard>
 
       <NcCheckboxRadioSwitch
         :disabled="!enableTranscoding"
-        :checked.sync="config['memories.vod.vaapi']"
-        @update:checked="update('memories.vod.vaapi')"
+        v-model="systemConfig['memories.vod.vaapi']"
+        @update:model-value="update('memories.vod.vaapi')"
         type="switch"
       >
         {{ t('memories', 'Enable acceleration with VA-API') }}
       </NcCheckboxRadioSwitch>
 
       <NcCheckboxRadioSwitch
-        :disabled="!enableTranscoding || !config['memories.vod.vaapi']"
-        :checked.sync="config['memories.vod.vaapi.low_power']"
-        @update:checked="update('memories.vod.vaapi.low_power')"
+        :disabled="!enableTranscoding || !systemConfig['memories.vod.vaapi']"
+        v-model="systemConfig['memories.vod.vaapi.low_power']"
+        @update:model-value="update('memories.vod.vaapi.low_power')"
         type="switch"
       >
         {{ t('memories', 'Enable low-power mode (QSV only)') }}
       </NcCheckboxRadioSwitch>
+
+      <NcTextField
+        :disabled="!enableTranscoding || !systemConfig['memories.vod.vaapi']"
+        :label="t('memories', 'VA-API device path')"
+        :label-visible="true"
+        :model-value="systemConfig['memories.vod.vaapi.device']"
+        @change="update('memories.vod.vaapi.device', $event.target.value)"
+      />
 
       <br />
 
@@ -62,45 +72,56 @@
 
       <NcNoteCard
         type="warning"
-        v-if="status && enableTranscoding && !config['memories.vod.external'] && config['memories.vod.nvenc']"
+        v-if="
+          status && enableTranscoding && !systemConfig['memories.vod.external'] && systemConfig['memories.vod.nvenc']
+        "
       >
         {{ t('memories', 'No automated tests are available for NVIDIA acceleration.') }}
       </NcNoteCard>
 
       <NcCheckboxRadioSwitch
         :disabled="!enableTranscoding"
-        :checked.sync="config['memories.vod.nvenc']"
-        @update:checked="update('memories.vod.nvenc')"
+        v-model="systemConfig['memories.vod.nvenc']"
+        @update:model-value="update('memories.vod.nvenc')"
         type="switch"
       >
         {{ t('memories', 'Enable acceleration with NVENC') }}
       </NcCheckboxRadioSwitch>
       <NcCheckboxRadioSwitch
-        :disabled="!enableTranscoding || !config['memories.vod.nvenc']"
-        :checked.sync="config['memories.vod.nvenc.temporal_aq']"
-        @update:checked="update('memories.vod.nvenc.temporal_aq')"
+        :disabled="!enableTranscoding || !systemConfig['memories.vod.nvenc']"
+        v-model="systemConfig['memories.vod.nvenc.temporal_aq']"
+        @update:model-value="update('memories.vod.nvenc.temporal_aq')"
         type="switch"
       >
         {{ t('memories', 'Enable NVENC Temporal AQ') }}
       </NcCheckboxRadioSwitch>
 
       <NcCheckboxRadioSwitch
-        :disabled="!enableTranscoding || !config['memories.vod.nvenc']"
-        :checked.sync="config['memories.vod.nvenc.scale']"
+        :disabled="!enableTranscoding || !systemConfig['memories.vod.nvenc']"
+        v-model="systemConfig['memories.vod.nvenc.tonemap_cuda']"
+        @update:model-value="update('memories.vod.nvenc.tonemap_cuda')"
+        type="switch"
+      >
+        {{ t('memories', 'Enable HDR tonemap_cuda (Jellyfin FFmpeg)') }}
+      </NcCheckboxRadioSwitch>
+
+      <NcCheckboxRadioSwitch
+        :disabled="!enableTranscoding || !systemConfig['memories.vod.nvenc']"
+        v-model="systemConfig['memories.vod.nvenc.scale']"
         value="cuda"
         name="nvence_scaler_radio"
         type="radio"
         class="m-radio"
-        @update:checked="update('memories.vod.nvenc.scale')"
+        @update:model-value="update('memories.vod.nvenc.scale')"
         >{{ t('memories', 'CUDA scaler') }}
       </NcCheckboxRadioSwitch>
       <NcCheckboxRadioSwitch
-        :disabled="!enableTranscoding || !config['memories.vod.nvenc']"
-        :checked.sync="config['memories.vod.nvenc.scale']"
+        :disabled="!enableTranscoding || !systemConfig['memories.vod.nvenc']"
+        v-model="systemConfig['memories.vod.nvenc.scale']"
         value="npp"
         name="nvence_scaler_radio"
         type="radio"
-        @update:checked="update('memories.vod.nvenc.scale')"
+        @update:model-value="update('memories.vod.nvenc.scale')"
         class="m-radio"
         >{{ t('memories', 'NPP scaler') }}
       </NcCheckboxRadioSwitch>
@@ -125,17 +146,17 @@
 
       <NcCheckboxRadioSwitch
         :disabled="!enableTranscoding"
-        :checked.sync="config['memories.vod.use_transpose']"
-        @update:checked="update('memories.vod.use_transpose')"
+        v-model="systemConfig['memories.vod.use_transpose']"
+        @update:model-value="update('memories.vod.use_transpose')"
         type="switch"
       >
         {{ t('memories', 'Enable streaming transpose workaround') }}
       </NcCheckboxRadioSwitch>
 
       <NcCheckboxRadioSwitch
-        :disabled="!enableTranscoding || !config['memories.vod.use_transpose']"
-        :checked.sync="config['memories.vod.use_transpose.force_sw']"
-        @update:checked="update('memories.vod.use_transpose.force_sw')"
+        :disabled="!enableTranscoding || !systemConfig['memories.vod.use_transpose']"
+        v-model="systemConfig['memories.vod.use_transpose.force_sw']"
+        @update:model-value="update('memories.vod.use_transpose.force_sw')"
         type="switch"
       >
         {{ t('memories', 'Force transpose in software') }}
@@ -147,8 +168,8 @@
 
       <NcCheckboxRadioSwitch
         :disabled="!enableTranscoding"
-        :checked.sync="config['memories.vod.use_gop_size']"
-        @update:checked="update('memories.vod.use_gop_size')"
+        v-model="systemConfig['memories.vod.use_gop_size']"
+        @update:model-value="update('memories.vod.use_gop_size')"
         type="switch"
       >
         {{ t('memories', 'Enable streaming GOP size workaround') }}
@@ -157,39 +178,42 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { computed } from 'vue';
 
-import { translate as t } from '@services/l10n';
+import NcTextField from '@nextcloud/vue/components/NcTextField';
+import NcNoteCard from '@nextcloud/vue/components/NcNoteCard';
+import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch';
 
-import AdminMixin from '../AdminMixin';
+import { t } from '@services/l10n';
 
-export default defineComponent({
+import { useAdminContext } from '../admin-context';
+
+defineOptions({
   name: 'VideoAccel',
   title: t('memories', 'HW Acceleration'),
-  mixins: [AdminMixin],
+});
 
-  computed: {
-    vaapiStatusText(): string {
-      if (!this.status) return '';
+const { status, systemConfig, update, enableTranscoding } = useAdminContext();
 
-      const dev = '/dev/dri/renderD128';
-      if (this.status.vaapi_dev === 'ok') {
-        return this.t('memories', 'VA-API device ({dev}) is readable', { dev });
-      } else if (this.status.vaapi_dev === 'not_found') {
-        return this.t('memories', 'VA-API device ({dev}) not found', { dev });
-      } else if (this.status.vaapi_dev === 'not_readable') {
-        return this.t('memories', 'VA-API device ({dev}) has incorrect permissions', { dev });
-      } else {
-        return this.t('memories', 'VA-API device status: {status}', {
-          status: this.status.vaapi_dev,
-        });
-      }
-    },
+const vaapiStatusText = computed((): string => {
+  if (!status.value) return '';
 
-    vaapiStatusType(): string {
-      return this.status?.vaapi_dev === 'ok' ? 'success' : 'error';
-    },
-  },
+  const dev = systemConfig.value?.['memories.vod.vaapi.device'] || '/dev/dri/renderD128';
+  if (status.value.vaapi_dev === 'ok') {
+    return t('memories', 'VA-API device ({dev}) is readable', { dev });
+  } else if (status.value.vaapi_dev === 'not_found') {
+    return t('memories', 'VA-API device ({dev}) not found', { dev });
+  } else if (status.value.vaapi_dev === 'not_readable') {
+    return t('memories', 'VA-API device ({dev}) has incorrect permissions', { dev });
+  } else {
+    return t('memories', 'VA-API device status: {status}', {
+      status: status.value.vaapi_dev,
+    });
+  }
+});
+
+const vaapiStatusType = computed((): 'success' | 'error' => {
+  return status.value?.vaapi_dev === 'ok' ? 'success' : 'error';
 });
 </script>

@@ -11,6 +11,7 @@ Keep it concise, short bullets, no wrapping.
 - Never read built JS in `js/`; exclude it from grep etc.
 - Never install new deps without explicit user consent.
 - Never patch non-first-party code without user consent.
+- Before committing, run `make js-lint` and `make js-format` for JS changes, `make psalm` and `make php-format` for PHP changes.
 
 ## Code Style
 Very important.
@@ -20,39 +21,29 @@ Very important.
   - Message looks like: `<type>(<scope>): <imperative description>`.
   - Types like fix, feat, chore, test, etc.
   - Include few lines of description.
+  - Include refs to issues / PRs like Closes #... or Fixes #...
 
-## Unit Testing
-- `vendor/autoload.php` alone is insufficient.
-  - `OC\*`, `OCP\*` and app namespaces come from Nextcloud's environment.
-- Unit tests and standalone scripts/REPL must bootstrap via `tests/bootstrap.php`.
-  - Loads Nextcloud `lib/base.php`, registers the app container.
-- Before asserting on sample assets in `tests/assets/`, inspect them first.
-  - Check raw metadata, stream offsets, or binary properties.
-  - Use a `tests/bootstrap.php` one-liner.
-- Metadata/transcoding tests rely on external binaries via `OCA\Memories\Service\BinExt`.
-- Run one test: `vendor/bin/phpunit --filter <TestClassOrMethod>`.
-- Run all tests: bare `vendor/bin/phpunit`.
-- After adding/editing tests always run `make php-lint` (`php-cs-fixer`).
+## Git
+- Work directly on `master`; keep it checked out locally.
+- Use a feature branch only if the user asks; name it `<user>/<feat>`.
+- Linear history only: rebase, never merge commits.
+- Before pushing: `git fetch origin`, rebase on `origin/master`.
+- Ship a feature branch: rebase on `origin/master`, fast-forward `master`, push `master`.
+- `master` is protected: never force-push it.
+- Never force-push other branches unless explicitly asked.
 
-## E2E Testing
-- Playwright suite in `e2e/`, run by `scripts/e2e.sh`.
-- Configured in `playwright.config.ts`.
-- Auth runs once via `auth.setup.ts`.
-- Derive expected API responses dynamically, never hardcode.
-  - Use `goldXXX()` from `e2e/dataset-measurements.ts`.
-  - Strip non-deterministic fields before asserting.
-- Full suite: `make e2e`.
-- Reuse a user: `E2E_USER="test-user" make e2e`.
-- Single spec: `npx playwright test e2e/<spec-file>`.
+## Releases
+- For any release, load the `release` skill first and follow it exactly.
+- Confirm each step with user.
+
+## Testing
+- For unit tests, load the `unit-testing` skill first and follow it exactly.
+- For e2e tests, load the `e2e-testing` skill first and follow it exactly.
 - Never run e2e unless the user explicitly asks.
-- Create test users via functions in `scripts/e2e.sh`.
-- Record the info in `.agent.yaml` and re-read it at the beginning.
-- This reuses the context; don't teardown/recreate users unnecessarily.
-- Prefer subsets over the full suite.
-- Specs run over HTTP only; assume a remote runner.
-- File changes index reactively; never wait/poll for indexing.
-- Never run `occ` in spec.
-- Put helpers bottom of spec, after all tests.
+
+## GitHub
+- For any GitHub interaction, load the `github` skill first and follow it exactly.
+- NEVER comment on issues/PRs without explicit user consent.
 
 ## Key Subsystems & Architecture
 
@@ -98,6 +89,6 @@ Very important.
 - VA-API and NVENC hardware acceleration supported.
 
 ### Frontend (`src/`)
-- Vue 2 + Webpack, built to `js/`.
+- Vue 3 + Webpack, built to `js/`.
 - History mode under `/apps/memories`.
 - Routes in `src/router.ts`.

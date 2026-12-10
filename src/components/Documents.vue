@@ -1,11 +1,11 @@
 <template>
-  <div class="documents-outer hide-scrollbar-mobile">
+  <div ref="outer" class="documents-outer hide-scrollbar-mobile">
     <div class="title">{{ t('memories', 'Documents') }}</div>
 
     <div class="filters" v-if="categories.length">
       <NcButton
-        :type="!category ? 'primary' : 'tertiary'"
-        :ariaLabel="t('memories', 'All')"
+        :variant="!category ? 'primary' : 'tertiary'"
+        :aria-label="t('memories', 'All')"
         @click="selectCategory(null)"
       >
         {{ t('memories', 'All') }}
@@ -15,8 +15,8 @@
         v-for="name of categories"
         :key="name"
         :class="`filter--${sanitize(name)}`"
-        :type="category === name ? 'primary' : 'tertiary'"
-        :ariaLabel="name"
+        :variant="category === name ? 'primary' : 'tertiary'"
+        :aria-label="name"
         @click="selectCategory(name)"
       >
         {{ name }}
@@ -47,212 +47,200 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
-import NcEmptyContent from '@nextcloud/vue/dist/Components/NcEmptyContent.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
+import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent';
 
 import Document from '@components/frame/Document.vue';
+import XLoadingIcon from '@components/XLoadingIcon.vue';
 
 import { translate as t } from '@services/l10n';
+import { routes } from '@services/router';
 import * as dav from '@services/dav';
 
 import type { IDocument, IDocumentCursor, IDocumentPage, IPhoto } from '@typings';
 
 import DocumentIcon from 'vue-material-design-icons/FileDocumentMultipleOutline.vue';
 
-export default defineComponent({
+defineOptions({
   name: 'Documents',
-
-  components: {
-    NcButton,
-    NcEmptyContent,
-    Document,
-    DocumentIcon,
-  },
-
-  data: () => ({
-    /** A page request is in flight */
-    pending: false,
-    /** Name of the document folder, as configured on the server */
-    folder: 'Dokumente',
-    /** First level subfolders of the document folders */
-    categories: [] as string[],
-    /** Documents loaded so far, in server order */
-    documents: [] as IDocument[],
-    /** Position of the next page, or null if the end was reached */
-    cursor: null as IDocumentCursor | null,
-    /** Whether the current listing is exhausted */
-    done: false,
-    /** Incremented on reload to discard responses of the previous listing */
-    listing: 0,
-    observer: null as IntersectionObserver | null,
-  }),
-
-  computed: {
-    /** Selected category, or null for all documents */
-    category(): string | null {
-      const value = this.$route.query.c;
-      const name = Array.isArray(value) ? value[0] : value;
-      return name || null;
-    },
-
-    emptyDescription(): string {
-      return t('memories', 'Put diary pages, postcards, letters and certificates into a "{folder}" folder', {
-        folder: this.folder,
-      });
-    },
-  },
-
-  watch: {
-    category() {
-      this.reload();
-    },
-  },
-
-  mounted() {
-    this.reload();
-    this.loadCategories();
-  },
-
-  beforeDestroy() {
-    this.observer?.disconnect();
-    this.observer = null;
-  },
-
-  methods: {
-    t,
-
-    sanitize(name: string): string {
-      return name.replace(/[^a-zA-Z0-9-_]/g, '');
-    },
-
-    async loadCategories() {
-      try {
-        const res = await dav.getDocumentCategories();
-        this.categories = res.categories;
-        this.folder = res.folder;
-      } catch (e) {
-        console.error(e);
-      }
-    },
-
-    selectCategory(name: string | null) {
-      if (this.category === name) return;
-
-      this.$router.push({
-        name: _m.routes.Documents.name,
-        query: name ? { c: name } : {},
-      });
-    },
-
-    /** Start the listing over, e.g. after the filter changed */
-    reload() {
-      this.listing++;
-      this.documents = [];
-      this.cursor = null;
-      this.done = false;
-      this.loadMore();
-    },
-
-    async loadMore() {
-      if (this.done || this.pending) return;
-
-      const listing = this.listing;
-      const category = this.category;
-      const cursor = this.cursor;
-
-      let page: IDocumentPage | null = null;
-
-      this.pending = true;
-      try {
-        page = await dav.getDocuments(category, cursor);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        this.pending = false;
-      }
-
-      // The filter changed while we were loading: discard and start over
-      if (listing !== this.listing) {
-        this.loadMore();
-        return;
-      }
-
-      if (!page) {
-        this.done = true; // do not hammer the server
-        return;
-      }
-
-      this.documents.push(...page.files);
-      this.cursor = page.next;
-      this.done = !page.next;
-
-      // The page may be shorter than the viewport; re-attaching the observer
-      // fires it again right away if the sentinel is still visible.
-      this.$nextTick(() => this.observeSentinel());
-    },
-
-    /** (Re-)attach the infinite scroll observer to the footer sentinel */
-    observeSentinel() {
-      this.observer?.disconnect();
-      this.observer = null;
-
-      const sentinel = this.$refs.sentinel as HTMLElement | undefined;
-      if (!sentinel || this.done || typeof IntersectionObserver === 'undefined') return;
-
-      this.observer = new IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            this.loadMore();
-          }
-        },
-        { root: this.$el as Element, rootMargin: '400px' },
-      );
-      this.observer.observe(sentinel);
-    },
-
-    /**
-     * Documents of this filter that the Nextcloud viewer shows, so the
-     * overlay can page through them. Images are left out; those go to the
-     * Memories viewer instead.
-     */
-    overlayList(): dav.IViewerFileInfo[] {
-      return this.documents.filter((d) => !dav.isViewableDocument(d)).map(dav.documentAsFileInfo);
-    },
-
-    /** Let the overlay page past the documents loaded so far */
-    async overlayLoadMore(): Promise<dav.IViewerFileInfo[]> {
-      const loaded = this.documents.length;
-      await this.loadMore();
-
-      return this.documents
-        .slice(loaded)
-        .filter((d) => !dav.isViewableDocument(d))
-        .map(dav.documentAsFileInfo);
-    },
-
-    /**
-     * Open a document.
-     *
-     * Images go to the Memories viewer; everything else (PDFs) is handed to
-     * the Nextcloud viewer, which overlays them on the page just the same.
-     */
-    open(doc: IDocument) {
-      if (!dav.isViewableDocument(doc)) {
-        dav.openDocument(doc, this.overlayList(), this.overlayLoadMore);
-        return;
-      }
-
-      const list: IPhoto[] = this.documents.filter(dav.isViewableDocument).map(dav.documentAsPhoto);
-      const photo = list.find((p) => p.fileid === doc.fileid);
-      if (!photo) return;
-
-      _m.viewer.openStatic(photo, list, 512);
-    },
-  },
 });
+
+const route = useRoute();
+const router = useRouter();
+
+const outer = useTemplateRef<HTMLDivElement>('outer');
+const sentinel = useTemplateRef<HTMLDivElement>('sentinel');
+
+/** A page request is in flight */
+const pending = ref(false);
+/** Name of the document folder, as configured on the server */
+const folder = ref('Dokumente');
+/** First level subfolders of the document folders */
+const categories = ref<string[]>([]);
+/** Documents loaded so far, in server order */
+const documents = ref<IDocument[]>([]);
+/** Position of the next page, or null if the end was reached */
+let cursor: IDocumentCursor | null = null;
+/** Whether the current listing is exhausted */
+let done = false;
+/** Incremented on reload to discard responses of the previous listing */
+let listing = 0;
+let observer: IntersectionObserver | null = null;
+
+/** Selected category, or null for all documents */
+const category = computed((): string | null => {
+  const value = route.query.c;
+  const name = Array.isArray(value) ? value[0] : value;
+  return name || null;
+});
+
+const emptyDescription = computed(() =>
+  t('memories', 'Put diary pages, postcards, letters and certificates into a "{folder}" folder', {
+    folder: folder.value,
+  }),
+);
+
+watch(category, reload);
+
+onMounted(() => {
+  reload();
+  loadCategories();
+});
+
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  observer = null;
+});
+
+function sanitize(name: string): string {
+  return name.replace(/[^a-zA-Z0-9-_]/g, '');
+}
+
+async function loadCategories() {
+  try {
+    const res = await dav.getDocumentCategories();
+    categories.value = res.categories;
+    folder.value = res.folder;
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function selectCategory(name: string | null) {
+  if (category.value === name) return;
+
+  router.push({
+    name: routes.Documents.name,
+    query: name ? { c: name } : {},
+  });
+}
+
+/** Start the listing over, e.g. after the filter changed */
+function reload() {
+  listing++;
+  documents.value = [];
+  cursor = null;
+  done = false;
+  loadMore();
+}
+
+async function loadMore() {
+  if (done || pending.value) return;
+
+  const current = listing;
+
+  let page: IDocumentPage | null = null;
+
+  pending.value = true;
+  try {
+    page = await dav.getDocuments(category.value, cursor);
+  } catch (e) {
+    console.error(e);
+  } finally {
+    pending.value = false;
+  }
+
+  // The filter changed while we were loading: discard and start over
+  if (current !== listing) {
+    loadMore();
+    return;
+  }
+
+  if (!page) {
+    done = true; // do not hammer the server
+    return;
+  }
+
+  documents.value.push(...page.files);
+  cursor = page.next;
+  done = !page.next;
+
+  // The page may be shorter than the viewport; re-attaching the observer
+  // fires it again right away if the sentinel is still visible.
+  await nextTick();
+  observeSentinel();
+}
+
+/** (Re-)attach the infinite scroll observer to the footer sentinel */
+function observeSentinel() {
+  observer?.disconnect();
+  observer = null;
+
+  if (!sentinel.value || done || typeof IntersectionObserver === 'undefined') return;
+
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        loadMore();
+      }
+    },
+    { root: outer.value, rootMargin: '400px' },
+  );
+  observer.observe(sentinel.value);
+}
+
+/**
+ * Documents of this filter that the Nextcloud viewer shows, so the
+ * overlay can page through them. Images are left out; those go to the
+ * Memories viewer instead.
+ */
+function overlayList(): dav.IViewerFileInfo[] {
+  return documents.value.filter((d) => !dav.isViewableDocument(d)).map(dav.documentAsFileInfo);
+}
+
+/** Let the overlay page past the documents loaded so far */
+async function overlayLoadMore(): Promise<dav.IViewerFileInfo[]> {
+  const loaded = documents.value.length;
+  await loadMore();
+
+  return documents.value
+    .slice(loaded)
+    .filter((d) => !dav.isViewableDocument(d))
+    .map(dav.documentAsFileInfo);
+}
+
+/**
+ * Open a document.
+ *
+ * Images go to the Memories viewer; everything else (PDFs) is handed to
+ * the Nextcloud viewer, which overlays them on the page just the same.
+ */
+function open(doc: IDocument) {
+  if (!dav.isViewableDocument(doc)) {
+    dav.openDocument(doc, overlayList(), overlayLoadMore);
+    return;
+  }
+
+  const list: IPhoto[] = documents.value.filter(dav.isViewableDocument).map(dav.documentAsPhoto);
+  const photo = list.find((p) => p.fileid === doc.fileid);
+  if (!photo) return;
+
+  _m.viewer.openStatic(photo, list, 512);
+}
 </script>
 
 <style lang="scss" scoped>

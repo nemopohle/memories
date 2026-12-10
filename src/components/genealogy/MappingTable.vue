@@ -5,7 +5,7 @@
         <NcButton
           v-for="option of filters"
           :key="option.key"
-          :type="filter === option.key ? 'primary' : 'tertiary'"
+          :variant="filter === option.key ? 'primary' : 'tertiary'"
           @click="setFilter(option.key)"
         >
           {{ option.label }}
@@ -16,7 +16,7 @@
 
       <NcTextField
         class="search"
-        :value.sync="search"
+        v-model="search"
         :label="t('memories', 'Search by name')"
         trailing-button-icon="close"
         :show-trailing-button="search !== ''"
@@ -38,12 +38,7 @@
 
     <template v-else>
       <div class="rows">
-        <div
-          v-for="{ person, suggestion } of rows"
-          :key="person.id"
-          class="row"
-          :class="{ inactive: !person.active }"
-        >
+        <div v-for="{ person, suggestion } of rows" :key="person.id" class="row" :class="{ inactive: !person.active }">
           <div class="side gedcom">
             <div class="name">
               {{ person.name }}
@@ -91,24 +86,24 @@
 
           <div class="actions" v-if="writable">
             <template v-if="person.mapping">
-              <NcButton type="tertiary" :aria-label="t('memories', 'Change')" @click="pick(person)">
+              <NcButton variant="tertiary" :aria-label="t('memories', 'Change')" @click="pick(person)">
                 <template #icon><PencilIcon :size="18" /></template>
               </NcButton>
-              <NcButton type="tertiary" :aria-label="t('memories', 'Remove assignment')" @click="unmap(person)">
+              <NcButton variant="tertiary" :aria-label="t('memories', 'Remove assignment')" @click="unmap(person)">
                 <template #icon><LinkOffIcon :size="18" /></template>
               </NcButton>
             </template>
 
             <template v-else-if="suggestion">
-              <NcButton type="primary" @click="accept(person)">
+              <NcButton variant="primary" @click="accept(person)">
                 {{ t('memories', 'Assign') }}
               </NcButton>
-              <NcButton type="tertiary" :aria-label="t('memories', 'Choose another')" @click="pick(person)">
+              <NcButton variant="tertiary" :aria-label="t('memories', 'Choose another')" @click="pick(person)">
                 <template #icon><AccountSearchIcon :size="18" /></template>
               </NcButton>
             </template>
 
-            <NcButton v-else type="secondary" @click="pick(person)">
+            <NcButton v-else variant="secondary" @click="pick(person)">
               {{ t('memories', 'Select person') }}
             </NcButton>
           </div>
@@ -116,11 +111,11 @@
       </div>
 
       <div class="pager" v-if="total > people.length || offset > 0">
-        <NcButton type="tertiary" :disabled="offset === 0" @click="page(-1)">
+        <NcButton variant="tertiary" :disabled="offset === 0" @click="page(-1)">
           {{ t('memories', 'Previous') }}
         </NcButton>
         <span class="position">{{ positionLabel }}</span>
-        <NcButton type="tertiary" :disabled="offset + people.length >= total" @click="page(1)">
+        <NcButton variant="tertiary" :disabled="offset + people.length >= total" @click="page(1)">
           {{ t('memories', 'Next') }}
         </NcButton>
       </div>
@@ -136,18 +131,18 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
-import NcTextField from '@nextcloud/vue/dist/Components/NcTextField.js';
-import NcEmptyContent from '@nextcloud/vue/dist/Components/NcEmptyContent.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
+import NcTextField from '@nextcloud/vue/components/NcTextField';
+import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent';
 
 import XLoadingIcon from '@components/XLoadingIcon.vue';
 import MemoriesPersonPicker from './MemoriesPersonPicker.vue';
 
-import { translate as t, translatePlural as n } from '@services/l10n';
-import { showError, showSuccess } from '@nextcloud/dialogs';
+import { t, n } from '@services/l10n';
+import { showError, showSuccess } from '@services/utils/dialog';
 import * as dav from '@services/dav';
 
 import type { IGenealogyPerson, IMappingSuggestion, IMemoriesPerson, ITree } from '@typings';
@@ -164,268 +159,241 @@ type Filter = 'all' | 'unmapped' | 'mapped' | 'inactive';
 
 const PAGE_SIZE = 50;
 
-export default defineComponent({
+defineOptions({
   name: 'MappingTable',
-
-  components: {
-    NcButton,
-    NcTextField,
-    NcEmptyContent,
-    XLoadingIcon,
-    MemoriesPersonPicker,
-    MagnifyIcon,
-    AccountIcon,
-    AccountSearchIcon,
-    ChevronRightIcon,
-    CheckIcon,
-    PencilIcon,
-    LinkOffIcon,
-  },
-
-  props: {
-    tree: { type: Object as PropType<ITree>, required: true },
-  },
-
-  emits: {
-    changed: () => true,
-  },
-
-  data: () => ({
-    loading: false,
-    filter: 'unmapped' as Filter,
-    search: '',
-    offset: 0,
-    total: 0,
-    people: [] as IGenealogyPerson[],
-    suggestions: {} as Record<number, IMappingSuggestion[]>,
-    candidates: null as IMemoriesPerson[] | null,
-    picking: null as IGenealogyPerson | null,
-    searchTimer: 0,
-  }),
-
-  computed: {
-    writable(): boolean {
-      return this.tree.writable;
-    },
-
-    /**
-     * The people to draw, each with the best proposal the server made.
-     *
-     * Pairing them here keeps the template free of repeated lookups that
-     * TypeScript cannot narrow.
-     */
-    rows(): { person: IGenealogyPerson; suggestion: IMappingSuggestion | null }[] {
-      return this.people.map((person) => ({
-        person,
-        suggestion: person.mapping ? null : (this.suggestions[person.id]?.[0] ?? null),
-      }));
-    },
-
-    filters(): { key: Filter; label: string }[] {
-      return [
-        { key: 'all', label: t('memories', 'All') },
-        { key: 'unmapped', label: t('memories', 'Not assigned') },
-        { key: 'mapped', label: t('memories', 'Assigned') },
-        { key: 'inactive', label: t('memories', 'No longer in file') },
-      ];
-    },
-
-    emptyDescription(): string {
-      if (this.search) return t('memories', 'No person of that name is in this tree.');
-      if (this.filter === 'unmapped') return t('memories', 'Every person in this tree is assigned.');
-      return '';
-    },
-
-    positionLabel(): string {
-      const from = this.offset + 1;
-      const to = this.offset + this.people.length;
-      return t('memories', '{from}–{to} of {total}', { from, to, total: this.total });
-    },
-  },
-
-  watch: {
-    'tree.id'() {
-      this.offset = 0;
-      this.reload();
-    },
-
-    filter() {
-      this.offset = 0;
-      this.reload();
-    },
-
-    search() {
-      // Wait for the typing to stop before asking the server
-      window.clearTimeout(this.searchTimer);
-      this.searchTimer = window.setTimeout(() => {
-        this.offset = 0;
-        this.reload();
-      }, 300);
-    },
-  },
-
-  mounted() {
-    this.reload();
-    this.loadCandidates();
-  },
-
-  beforeDestroy() {
-    window.clearTimeout(this.searchTimer);
-  },
-
-  methods: {
-    t,
-    n,
-
-    async reload() {
-      this.loading = true;
-
-      try {
-        const page = await dav.getPeople(this.tree.id, {
-          filter: this.filter,
-          search: this.search,
-          offset: this.offset,
-          limit: PAGE_SIZE,
-          suggest: true,
-        });
-
-        this.people = page.people;
-        this.total = page.total;
-        this.suggestions = page.suggestions;
-      } catch (e) {
-        console.error(e);
-        showError(t('memories', 'Could not load the people of this tree'));
-      } finally {
-        this.loading = false;
-      }
-    },
-
-    /** The picker is much faster when the cluster list is already here */
-    async loadCandidates() {
-      try {
-        this.candidates = await dav.getMemoriesPeople();
-      } catch (e) {
-        console.error(e);
-      }
-    },
-
-    setFilter(filter: Filter) {
-      this.filter = filter;
-    },
-
-    page(direction: number) {
-      this.offset = Math.max(0, this.offset + direction * PAGE_SIZE);
-      this.reload();
-    },
-
-    lifeOf(person: IGenealogyPerson): string {
-      const birth = person.birth.y ?? '';
-      const death = person.death.y ?? '';
-      return birth || death ? `${birth} – ${death}` : '';
-    },
-
-    portraitOf(person: IGenealogyPerson): string {
-      return dav.personPortraitUrl(person.mapping!.backend, person.mapping!.cluster_id);
-    },
-
-    portraitOfSuggestion(suggestion: IMappingSuggestion): string {
-      return dav.personPortraitUrl(suggestion.backend, String(suggestion.id));
-    },
-
-    confidenceLabel(confidence: string): string {
-      switch (confidence) {
-        case 'high':
-          return t('memories', 'match: certain');
-        case 'medium':
-          return t('memories', 'match: likely');
-        default:
-          return t('memories', 'match: possible');
-      }
-    },
-
-    mappedLabel(person: IGenealogyPerson): string {
-      return person.mapping?.source === 'auto'
-        ? t('memories', 'assigned automatically')
-        : t('memories', 'assigned');
-    },
-
-    hide(event: Event) {
-      (event.target as HTMLElement).style.visibility = 'hidden';
-    },
-
-    pick(person: IGenealogyPerson) {
-      this.picking = person;
-    },
-
-    async applyPick(candidate: IMemoriesPerson) {
-      const person = this.picking;
-      this.picking = null;
-      if (!person) return;
-
-      await this.assign(person, candidate.backend, candidate.id, candidate.name);
-    },
-
-    async accept(person: IGenealogyPerson) {
-      const suggestion = this.suggestions[person.id]?.[0];
-      if (!suggestion) return;
-
-      await this.assign(person, suggestion.backend, suggestion.id, suggestion.name);
-    },
-
-    async assign(
-      person: IGenealogyPerson,
-      backend: IMemoriesPerson['backend'],
-      clusterId: number | string,
-      name: string,
-    ) {
-      try {
-        const updated = await dav.setMapping(person.id, backend, clusterId);
-        this.replace(updated);
-        this.$emit('changed');
-        showSuccess(t('memories', '{gedcom} is now {memories}', { gedcom: person.name, memories: name }));
-      } catch (e) {
-        console.error(e);
-        showError(t('memories', 'Could not save the assignment'));
-      }
-    },
-
-    async unmap(person: IGenealogyPerson) {
-      try {
-        const updated = await dav.deleteMapping(person.id);
-        this.replace(updated);
-        this.$emit('changed');
-      } catch (e) {
-        console.error(e);
-        showError(t('memories', 'Could not remove the assignment'));
-      }
-    },
-
-    /**
-     * Put an updated person back into the list.
-     *
-     * On the "not assigned" filter the row no longer belongs there, so it is
-     * dropped instead; the counts are corrected without another round trip.
-     */
-    replace(updated: IGenealogyPerson) {
-      const index = this.people.findIndex((p) => p.id === updated.id);
-      if (index < 0) return;
-
-      const belongs =
-        this.filter === 'all' ||
-        (this.filter === 'mapped' && updated.mapping) ||
-        (this.filter === 'unmapped' && !updated.mapping) ||
-        (this.filter === 'inactive' && !updated.active);
-
-      if (belongs) {
-        this.$set(this.people, index, updated);
-        return;
-      }
-
-      this.people.splice(index, 1);
-      this.total = Math.max(0, this.total - 1);
-    },
-  },
 });
+
+const props = defineProps<{
+  tree: ITree;
+}>();
+
+const emit = defineEmits<{
+  changed: [];
+}>();
+
+const loading = ref(false);
+const filter = ref<Filter>('unmapped');
+const search = ref('');
+const offset = ref(0);
+const total = ref(0);
+const people = ref<IGenealogyPerson[]>([]);
+const suggestions = ref<Record<number, IMappingSuggestion[]>>({});
+const candidates = ref<IMemoriesPerson[] | null>(null);
+const picking = ref<IGenealogyPerson | null>(null);
+let searchTimer = 0;
+
+const writable = computed((): boolean => props.tree.writable);
+
+/**
+ * The people to draw, each with the best proposal the server made.
+ *
+ * Pairing them here keeps the template free of repeated lookups that
+ * TypeScript cannot narrow.
+ */
+const rows = computed((): { person: IGenealogyPerson; suggestion: IMappingSuggestion | null }[] => {
+  return people.value.map((person) => ({
+    person,
+    suggestion: person.mapping ? null : (suggestions.value[person.id]?.[0] ?? null),
+  }));
+});
+
+const filters = computed((): { key: Filter; label: string }[] => {
+  return [
+    { key: 'all', label: t('memories', 'All') },
+    { key: 'unmapped', label: t('memories', 'Not assigned') },
+    { key: 'mapped', label: t('memories', 'Assigned') },
+    { key: 'inactive', label: t('memories', 'No longer in file') },
+  ];
+});
+
+const emptyDescription = computed((): string => {
+  if (search.value) return t('memories', 'No person of that name is in this tree.');
+  if (filter.value === 'unmapped') return t('memories', 'Every person in this tree is assigned.');
+  return '';
+});
+
+const positionLabel = computed((): string => {
+  const from = offset.value + 1;
+  const to = offset.value + people.value.length;
+  return t('memories', '{from}–{to} of {total}', { from, to, total: total.value });
+});
+
+watch(
+  () => props.tree.id,
+  () => {
+    offset.value = 0;
+    reload();
+  },
+);
+
+watch(filter, () => {
+  offset.value = 0;
+  reload();
+});
+
+watch(search, () => {
+  // Wait for the typing to stop before asking the server
+  window.clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => {
+    offset.value = 0;
+    reload();
+  }, 300);
+});
+
+onMounted(() => {
+  reload();
+  loadCandidates();
+});
+
+onBeforeUnmount(() => {
+  window.clearTimeout(searchTimer);
+});
+
+async function reload() {
+  loading.value = true;
+
+  try {
+    const page = await dav.getPeople(props.tree.id, {
+      filter: filter.value,
+      search: search.value,
+      offset: offset.value,
+      limit: PAGE_SIZE,
+      suggest: true,
+    });
+
+    people.value = page.people;
+    total.value = page.total;
+    suggestions.value = page.suggestions;
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not load the people of this tree'));
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** The picker is much faster when the cluster list is already here */
+async function loadCandidates() {
+  try {
+    candidates.value = await dav.getMemoriesPeople();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function setFilter(value: Filter) {
+  filter.value = value;
+}
+
+function page(direction: number) {
+  offset.value = Math.max(0, offset.value + direction * PAGE_SIZE);
+  reload();
+}
+
+function lifeOf(person: IGenealogyPerson): string {
+  const birth = person.birth.y ?? '';
+  const death = person.death.y ?? '';
+  return birth || death ? `${birth} – ${death}` : '';
+}
+
+function portraitOf(person: IGenealogyPerson): string {
+  return dav.personPortraitUrl(person.mapping!.backend, person.mapping!.cluster_id);
+}
+
+function portraitOfSuggestion(suggestion: IMappingSuggestion): string {
+  return dav.personPortraitUrl(suggestion.backend, String(suggestion.id));
+}
+
+function confidenceLabel(confidence: string): string {
+  switch (confidence) {
+    case 'high':
+      return t('memories', 'match: certain');
+    case 'medium':
+      return t('memories', 'match: likely');
+    default:
+      return t('memories', 'match: possible');
+  }
+}
+
+function mappedLabel(person: IGenealogyPerson): string {
+  return person.mapping?.source === 'auto' ? t('memories', 'assigned automatically') : t('memories', 'assigned');
+}
+
+function hide(event: Event) {
+  (event.target as HTMLElement).style.visibility = 'hidden';
+}
+
+function pick(person: IGenealogyPerson) {
+  picking.value = person;
+}
+
+async function applyPick(candidate: IMemoriesPerson) {
+  const person = picking.value;
+  picking.value = null;
+  if (!person) return;
+
+  await assign(person, candidate.backend, candidate.id, candidate.name);
+}
+
+async function accept(person: IGenealogyPerson) {
+  const suggestion = suggestions.value[person.id]?.[0];
+  if (!suggestion) return;
+
+  await assign(person, suggestion.backend, suggestion.id, suggestion.name);
+}
+
+async function assign(
+  person: IGenealogyPerson,
+  backend: IMemoriesPerson['backend'],
+  clusterId: number | string,
+  name: string,
+) {
+  try {
+    const updated = await dav.setMapping(person.id, backend, clusterId);
+    replace(updated);
+    emit('changed');
+    showSuccess(t('memories', '{gedcom} is now {memories}', { gedcom: person.name, memories: name }));
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not save the assignment'));
+  }
+}
+
+async function unmap(person: IGenealogyPerson) {
+  try {
+    const updated = await dav.deleteMapping(person.id);
+    replace(updated);
+    emit('changed');
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not remove the assignment'));
+  }
+}
+
+/**
+ * Put an updated person back into the list.
+ *
+ * On the "not assigned" filter the row no longer belongs there, so it is
+ * dropped instead; the counts are corrected without another round trip.
+ */
+function replace(updated: IGenealogyPerson) {
+  const index = people.value.findIndex((p) => p.id === updated.id);
+  if (index < 0) return;
+
+  const belongs =
+    filter.value === 'all' ||
+    (filter.value === 'mapped' && updated.mapping) ||
+    (filter.value === 'unmapped' && !updated.mapping) ||
+    (filter.value === 'inactive' && !updated.active);
+
+  if (belongs) {
+    people.value[index] = updated;
+    return;
+  }
+
+  people.value.splice(index, 1);
+  total.value = Math.max(0, total.value - 1);
+}
 </script>
 
 <style lang="scss" scoped>

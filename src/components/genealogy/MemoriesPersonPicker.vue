@@ -1,5 +1,5 @@
 <template>
-  <NcModal v-if="open" :name="t('memories', 'Select a person from Memories')" size="normal" @close="$emit('close')">
+  <NcModal v-if="open" :name="t('memories', 'Select a person from Memories')" size="normal" @close="emit('close')">
     <div class="picker">
       <div class="head">
         <h2>{{ t('memories', 'Select a person from Memories') }}</h2>
@@ -11,7 +11,7 @@
 
       <NcTextField
         class="search"
-        :value.sync="query"
+        v-model="query"
         :label="t('memories', 'Search people')"
         trailing-button-icon="close"
         :show-trailing-button="query !== ''"
@@ -28,7 +28,7 @@
 
       <ul v-else class="results">
         <li v-for="candidate of results" :key="`${candidate.backend}:${candidate.id}`">
-          <button class="result" type="button" @click="$emit('select', candidate)">
+          <button class="result" type="button" @click="emit('select', candidate)">
             <img class="face" :src="portrait(candidate)" alt="" loading="lazy" @error="hide" />
             <span class="info">
               <span class="name">{{ candidate.name }}</span>
@@ -42,23 +42,23 @@
       </ul>
 
       <div class="footer">
-        <NcButton type="tertiary" @click="$emit('close')">{{ t('memories', 'Cancel') }}</NcButton>
+        <NcButton variant="tertiary" @click="emit('close')">{{ t('memories', 'Cancel') }}</NcButton>
       </div>
     </div>
   </NcModal>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 
-import NcModal from '@nextcloud/vue/dist/Components/NcModal.js';
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
-import NcTextField from '@nextcloud/vue/dist/Components/NcTextField.js';
-import NcEmptyContent from '@nextcloud/vue/dist/Components/NcEmptyContent.js';
+import NcModal from '@nextcloud/vue/components/NcModal';
+import NcButton from '@nextcloud/vue/components/NcButton';
+import NcTextField from '@nextcloud/vue/components/NcTextField';
+import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent';
 
 import XLoadingIcon from '@components/XLoadingIcon.vue';
 
-import { translate as t, translatePlural as n } from '@services/l10n';
+import { t, n } from '@services/l10n';
 import * as dav from '@services/dav';
 
 import type { IGenealogyBackend, IGenealogyPerson, IMemoriesPerson } from '@typings';
@@ -66,136 +66,133 @@ import type { IGenealogyBackend, IGenealogyPerson, IMemoriesPerson } from '@typi
 import MagnifyIcon from 'vue-material-design-icons/Magnify.vue';
 import AccountSearchIcon from 'vue-material-design-icons/AccountSearch.vue';
 
-export default defineComponent({
+defineOptions({
   name: 'MemoriesPersonPicker',
-
-  components: { NcModal, NcButton, NcTextField, NcEmptyContent, XLoadingIcon, MagnifyIcon, AccountSearchIcon },
-
-  props: {
-    open: { type: Boolean, default: false },
-    /** The genealogical person a Memories person is being picked for */
-    person: { type: Object as PropType<IGenealogyPerson | null>, default: null },
-    /** Already loaded candidates; fetched here when not given */
-    candidates: { type: Array as PropType<IMemoriesPerson[] | null>, default: null },
-  },
-
-  emits: {
-    close: () => true,
-    select: (candidate: IMemoriesPerson) => true,
-  },
-
-  data: () => ({
-    query: '',
-    loading: false,
-    people: [] as IMemoriesPerson[],
-  }),
-
-  computed: {
-    /**
-     * Candidates matching the search, best first.
-     *
-     * With an empty search the person's own name is used as the query, so the
-     * list opens on the people they are most likely to be.
-     */
-    results(): IMemoriesPerson[] {
-      const source = this.candidates ?? this.people;
-      const needle = this.normalize(this.query || this.person?.name || '');
-
-      if (!needle) return source.slice(0, 100);
-
-      const scored = source
-        .map((candidate) => ({ candidate, score: this.matchScore(this.normalize(candidate.name), needle) }))
-        .filter((entry) => entry.score > 0);
-
-      scored.sort((a, b) => b.score - a.score || b.candidate.count - a.candidate.count);
-
-      // With no hit at all, fall back to everything rather than an empty list
-      if (!scored.length) return source.slice(0, 100);
-
-      return scored.slice(0, 100).map((entry) => entry.candidate);
-    },
-
-    life(): string {
-      const birth = this.person?.birth.y ?? '';
-      const death = this.person?.death.y ?? '';
-      return birth || death ? `${birth} – ${death}` : '';
-    },
-  },
-
-  watch: {
-    open(value: boolean) {
-      if (value) {
-        this.query = '';
-        this.load();
-      }
-    },
-  },
-
-  methods: {
-    t,
-    n,
-
-    async load() {
-      if (this.candidates || this.people.length) return;
-
-      this.loading = true;
-      try {
-        this.people = await dav.getMemoriesPeople();
-      } catch (e) {
-        console.error(e);
-      } finally {
-        this.loading = false;
-      }
-    },
-
-    portrait(candidate: IMemoriesPerson): string {
-      return dav.personPortraitUrl(candidate.backend, String(candidate.id));
-    },
-
-    hide(event: Event) {
-      (event.target as HTMLElement).style.visibility = 'hidden';
-    },
-
-    normalize(value: string): string {
-      return value
-        .toLowerCase()
-        .replace(/ä/g, 'ae')
-        .replace(/ö/g, 'oe')
-        .replace(/ü/g, 'ue')
-        .replace(/ß/g, 'ss')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, ' ')
-        .trim();
-    },
-
-    /** How well a name matches a query, counting whole words. */
-    matchScore(name: string, needle: string): number {
-      if (name === needle) return 100;
-
-      const words = needle.split(' ').filter(Boolean);
-      let score = 0;
-
-      for (const word of words) {
-        if (name.split(' ').includes(word)) score += 10;
-        else if (name.includes(word)) score += 4;
-      }
-
-      return score;
-    },
-
-    backendLabel(backend: IGenealogyBackend): string {
-      switch (backend) {
-        case 'recognize':
-          return t('memories', 'Recognize');
-        case 'facerecognition':
-          return t('memories', 'Face Recognition');
-        default:
-          return t('memories', 'Metadata');
-      }
-    },
-  },
 });
+
+const props = withDefaults(
+  defineProps<{
+    open?: boolean;
+    /** The genealogical person a Memories person is being picked for */
+    person?: IGenealogyPerson | null;
+    /** Already loaded candidates; fetched here when not given */
+    candidates?: IMemoriesPerson[] | null;
+  }>(),
+  {
+    open: false,
+    person: null,
+    candidates: null,
+  },
+);
+
+const emit = defineEmits<{
+  close: [];
+  select: [candidate: IMemoriesPerson];
+}>();
+
+const query = ref('');
+const loading = ref(false);
+const people = ref<IMemoriesPerson[]>([]);
+
+/**
+ * Candidates matching the search, best first.
+ *
+ * With an empty search the person's own name is used as the query, so the
+ * list opens on the people they are most likely to be.
+ */
+const results = computed((): IMemoriesPerson[] => {
+  const source = props.candidates ?? people.value;
+  const needle = normalize(query.value || props.person?.name || '');
+
+  if (!needle) return source.slice(0, 100);
+
+  const scored = source
+    .map((candidate) => ({ candidate, score: matchScore(normalize(candidate.name), needle) }))
+    .filter((entry) => entry.score > 0);
+
+  scored.sort((a, b) => b.score - a.score || b.candidate.count - a.candidate.count);
+
+  // With no hit at all, fall back to everything rather than an empty list
+  if (!scored.length) return source.slice(0, 100);
+
+  return scored.slice(0, 100).map((entry) => entry.candidate);
+});
+
+const life = computed((): string => {
+  const birth = props.person?.birth.y ?? '';
+  const death = props.person?.death.y ?? '';
+  return birth || death ? `${birth} – ${death}` : '';
+});
+
+watch(
+  () => props.open,
+  (value: boolean) => {
+    if (value) {
+      query.value = '';
+      load();
+    }
+  },
+);
+
+async function load() {
+  if (props.candidates || people.value.length) return;
+
+  loading.value = true;
+  try {
+    people.value = await dav.getMemoriesPeople();
+  } catch (e) {
+    console.error(e);
+  } finally {
+    loading.value = false;
+  }
+}
+
+function portrait(candidate: IMemoriesPerson): string {
+  return dav.personPortraitUrl(candidate.backend, String(candidate.id));
+}
+
+function hide(event: Event) {
+  (event.target as HTMLElement).style.visibility = 'hidden';
+}
+
+function normalize(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** How well a name matches a query, counting whole words. */
+function matchScore(name: string, needle: string): number {
+  if (name === needle) return 100;
+
+  const words = needle.split(' ').filter(Boolean);
+  let score = 0;
+
+  for (const word of words) {
+    if (name.split(' ').includes(word)) score += 10;
+    else if (name.includes(word)) score += 4;
+  }
+
+  return score;
+}
+
+function backendLabel(backend: IGenealogyBackend): string {
+  switch (backend) {
+    case 'recognize':
+      return t('memories', 'Recognize');
+    case 'facerecognition':
+      return t('memories', 'Face Recognition');
+    default:
+      return t('memories', 'Metadata');
+  }
+}
 </script>
 
 <style lang="scss" scoped>

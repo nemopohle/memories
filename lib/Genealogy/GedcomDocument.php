@@ -95,7 +95,7 @@ final class GedcomDocument
 
         [$individuals, $families] = self::reconcileLinks($individuals, $families);
 
-        return new self($individuals, $families, array_values($warnings), $tagStats, $header);
+        return new self($individuals, $families, $warnings, $tagStats, $header);
     }
 
     /**

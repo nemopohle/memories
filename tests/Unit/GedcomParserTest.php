@@ -4,18 +4,20 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Tests\Unit;
 
+use OCA\Memories\Genealogy\GedcomDocument;
+use OCA\Memories\Genealogy\GedcomFamily;
 use OCA\Memories\Genealogy\GedcomIndividual;
 use OCA\Memories\Genealogy\GedcomParser;
-use PHPUnit\Framework\TestCase;
+use OCA\Memories\Tests\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * @internal
- *
- * @covers \OCA\Memories\Genealogy\GedcomDocument
- * @covers \OCA\Memories\Genealogy\GedcomFamily
- * @covers \OCA\Memories\Genealogy\GedcomIndividual
- * @covers \OCA\Memories\Genealogy\GedcomParser
  */
+#[CoversClass(GedcomDocument::class)]
+#[CoversClass(GedcomFamily::class)]
+#[CoversClass(GedcomIndividual::class)]
+#[CoversClass(GedcomParser::class)]
 final class GedcomParserTest extends TestCase
 {
     public function testParsesPeopleAndFamilies(): void

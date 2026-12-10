@@ -1,36 +1,62 @@
-import { getFilePickerBuilder, showError } from '@nextcloud/dialogs';
+import { spawnDialog } from '@nextcloud/vue/functions/dialog';
 
 import { translatePlural as n, translate as t } from '@services/l10n';
-import { bus } from './event-bus';
-import { fragment } from './fragment';
+import { bus } from '@services/utils/event-bus';
+import { fragment } from '@services/route-fragment';
 
-import type { Node } from '@nextcloud/files';
-import type { IFilePickerButton } from '@nextcloud/dialogs';
+import type { INode } from '@nextcloud/files';
+import type { IFilePickerButton, ToastHandle, ToastOptions } from '@nextcloud/dialogs';
 
-// https://github.com/nextcloud/server/blob/4b7ec0a0c18d4e2007565dc28ee214814940161e/core/src/OC/dialogs.js
-const oc_dialogs = (<any>OC).dialogs;
+/**
+ * Lazy-load the @nextcloud/dialogs library on first use.
+ * The chunk is very large (stat size = 3M).
+ */
+let dialogsPromise: Promise<typeof import('./dialog-lib')> | null = null;
+function loadDialogs(): Promise<typeof import('./dialog-lib')> {
+  dialogsPromise ??= import('./dialog-lib');
+  return dialogsPromise;
+}
+
+/** Show a toast message with error styling */
+export async function showError(text: string, options?: ToastOptions): Promise<ToastHandle> {
+  const lib = await loadDialogs();
+  return lib.showError(text, options);
+}
+
+/** Show a toast message with warning styling */
+export async function showWarning(text: string, options?: ToastOptions): Promise<ToastHandle> {
+  const lib = await loadDialogs();
+  return lib.showWarning(text, options);
+}
+
+/** Show a toast message with info styling */
+export async function showInfo(text: string, options?: ToastOptions): Promise<ToastHandle> {
+  const lib = await loadDialogs();
+  return lib.showInfo(text, options);
+}
+
+/** Show a toast message with success styling */
+export async function showSuccess(text: string, options?: ToastOptions): Promise<ToastHandle> {
+  const lib = await loadDialogs();
+  return lib.showSuccess(text, options);
+}
 
 type ConfirmOptions = {
   /** Title of dialog */
   title?: string;
   /** Message to display */
   message?: string;
-  /** Type of dialog (default YES_NO_BUTTONS) */
-  type?: string;
   /** Text for confirm button (default "Yes") */
   confirm?: string;
   /** Classes to add to confirm button */
   confirmClasses?: 'error' | 'primary';
   /** Text for cancel button (default "No") */
   cancel?: string;
-  /** Whether to show a modal dialog (default true) */
-  modal?: boolean;
 };
 
 // Register fragment navigation
 bus.on('memories:fragment:pop:dialog', () => {
-  const selectors = ['button.oc-dialog-close', '[role="dialog"]:last-of-type button.modal-container__close'].join(', ');
-  const button = document.querySelector(selectors) as HTMLElement;
+  const button = document.querySelector('[role="dialog"]:last-of-type button.modal-container__close') as HTMLElement;
   if (!button?.click) return;
 
   // Some dialogs are simply modals, so we need to make sure that
@@ -43,75 +69,44 @@ bus.on('memories:fragment:pop:dialog', () => {
   button.click();
 });
 
-/**
- * Wait for a dialog to be created with a timeout.
- *
- * @param callback Callback to run when the dialog is created
- */
-function waitForDialog(callback: (dialog: HTMLDivElement) => void) {
-  // Callback when dialog is created for initializations
-  const onCreate = (dialog: HTMLDivElement) => {
-    const closeButton = dialog.querySelector<HTMLButtonElement>('button.oc-dialog-close');
-
-    // Handle keyboard actions
-    dialog.addEventListener('keydown', (e) => {
-      // Trap keydown events inside the dialog
-      e.stopPropagation();
-
-      // Override the default behavior of the escape key
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        closeButton?.click();
-      }
-    });
-
-    // Run the callback
-    callback(dialog);
+export async function confirmDestructive(options: ConfirmOptions): Promise<boolean> {
+  const opts: ConfirmOptions = {
+    title: '',
+    message: '',
+    confirm: t('memories', 'Yes'),
+    confirmClasses: 'error',
+    cancel: t('memories', 'No'),
+    ...options,
   };
 
-  // Look for new dialog to be created with a 5s timeout
-  let observer: MutationObserver;
-  const timeout = setTimeout(() => observer?.disconnect(), 5000);
+  let result = false;
+  const lib = await loadDialogs();
+  const dialog = lib
+    .getDialogBuilder(opts.title ?? '')
+    .setText(opts.message ?? '')
+    .setSeverity('error')
+    .setButtons([
+      {
+        label: opts.cancel ?? t('memories', 'No'),
+        callback: () => {},
+      },
+      {
+        label: opts.confirm ?? t('memories', 'Yes'),
+        variant: opts.confirmClasses,
+        callback: () => {
+          result = true;
+        },
+      },
+    ])
+    .build();
 
-  // Observer for new dialogs
-  observer = new MutationObserver((mutations) =>
-    mutations.forEach((record) => {
-      record.addedNodes.forEach((node) => {
-        if (node instanceof HTMLDivElement && node.classList.contains('oc-dialog')) {
-          observer.disconnect();
-          clearTimeout(timeout);
-          onCreate(node);
-        }
-      });
-    }),
+  // Dialog.show() rejects when the dialog is closed without a button press
+  const promise = dialog.show().then(
+    () => result,
+    () => false,
   );
 
-  // Watch changes to body
-  observer.observe(document.body, { childList: true });
-}
-
-export function confirmDestructive(options: ConfirmOptions): Promise<boolean> {
-  const opts: ConfirmOptions = Object.assign(
-    {
-      title: '',
-      message: '',
-      type: oc_dialogs.YES_NO_BUTTONS,
-      confirm: t('memories', 'Yes'),
-      confirmClasses: 'error',
-      cancel: t('memories', 'No'),
-    },
-    options ?? {},
-  );
-
-  waitForDialog((dialog) => {
-    // Focus the confirm button
-    dialog.querySelector<HTMLButtonElement>(`button.${opts.confirmClasses}`)?.focus();
-  });
-
-  return fragment.wrap(
-    new Promise((resolve) => oc_dialogs.confirmDestructive(opts.message, opts.title, opts, resolve)),
-    fragment.types.dialog,
-  );
+  return fragment.wrap(promise, fragment.types.dialog);
 }
 
 type PromptOptions = {
@@ -119,47 +114,35 @@ type PromptOptions = {
   title?: string;
   /** Message to display */
   message?: string;
-  /** Name of the input field */
+  /** Label of the input field */
   name?: string;
   /** Whether the input should be a password input */
   password?: boolean;
-  /** Whether to show a modal dialog (default true) */
-  modal?: boolean;
 };
 
 export async function prompt(opts: PromptOptions): Promise<string | null> {
-  waitForDialog((dialog) => {
-    // Add class for patch.scss
-    dialog.classList.add('dialog-prompt');
-
-    // Focus the input field
-    dialog.querySelector<HTMLInputElement>('input[type="text"]')?.focus();
-  });
-
+  // Lazy-load on first use so the modal is not part of the initial bundle
+  const { default: PromptDialog } = await import('@components/modal/PromptDialog.vue');
   return fragment.wrap(
-    new Promise((resolve) =>
-      oc_dialogs.prompt(
-        opts.message ?? '',
-        opts.title ?? '',
-        (success: boolean, value: string) => resolve(success ? value : null),
-        opts.modal,
-        opts.name,
-        opts.password,
-      ),
-    ),
+    spawnDialog(PromptDialog, {
+      title: opts.title ?? '',
+      message: opts.message ?? '',
+      label: opts.name ?? '',
+      password: opts.password ?? false,
+    }),
     fragment.types.dialog,
   );
 }
 
 /** Default button factory for the file picker */
-function chooseButtonFactory(nodes: Node[]): IFilePickerButton[] {
+function chooseButtonFactory(nodes: INode[]): IFilePickerButton[] {
   const fileName = nodes?.[0]?.attributes?.displayName || nodes?.[0]?.basename;
-  let label = nodes.length === 1 ? t('memories', 'Choose {file}', { file: fileName }) : t('memories', 'Choose');
+  const label = nodes.length === 1 ? t('memories', 'Choose {file}', { file: fileName }) : t('memories', 'Choose');
   return [
     {
       callback: () => {},
-      type: 'primary',
-      label: label,
+      variant: 'primary',
+      label,
     },
   ];
 }
@@ -178,10 +161,11 @@ export async function chooseNcFolder(
   initial: string = '/',
   buttonFactory = chooseButtonFactory,
 ): Promise<string> {
-  const picker = getFilePickerBuilder(title)
+  const lib = await loadDialogs();
+  const picker = lib
+    .getFilePickerBuilder(title)
     .setMultiSelect(false)
-    // TODO: remove the type cast when migrated to new @nextcloud/dialogs (Vue 3 only)
-    .setButtonFactory(<any>buttonFactory)
+    .setButtonFactory(buttonFactory)
     .addMimeTypeFilter('httpd/unix-directory')
     .allowDirectories()
     .startAt(initial)
@@ -194,14 +178,14 @@ export async function chooseNcFolder(
   }
 
   // Blank is not a valid folder
-  folder = folder || '/';
+  folder ||= '/';
 
   // Remove double slashes
-  folder = folder.replace(/\/+/g, '/');
+  folder = folder.replaceAll(/\/+/g, '/');
 
   // Look for any trailing or leading whitespace
   if (folder.trim() !== folder) {
-    showError(
+    await showError(
       t(
         'memories',
         'The folder name "{folder}" has a leading or trailing whitespace. This may lead to errors and should be corrected.',
@@ -232,7 +216,13 @@ export const dialogs = {
   downloadItems: (count: number) =>
     confirmDestructive({
       title: t('memories', 'Download'),
-      message: t('memories', 'You are about to download {count} items.', { count }),
+      message: n(
+        'memories',
+        'You are about to download {count} item.',
+        'You are about to download {count} items.',
+        count,
+        { count },
+      ),
       confirm: t('memories', 'Continue'),
       cancel: t('memories', 'Cancel'),
     }),
@@ -240,8 +230,20 @@ export const dialogs = {
   moveItems: (count: number) =>
     confirmDestructive({
       title: t('memories', 'Move'),
-      message: t('memories', 'You are about to move {count} items.', { count }),
+      message: n('memories', 'You are about to move {count} item.', 'You are about to move {count} items.', count, {
+        count,
+      }),
       confirm: t('memories', 'Continue'),
+      cancel: t('memories', 'Cancel'),
+    }),
+
+  confirmDeletePermanently: (count: number) =>
+    confirmDestructive({
+      title: n('memories', 'Delete {count} item permanently?', 'Delete {count} items permanently?', count, {
+        count,
+      }),
+      message: t('memories', 'This action cannot be undone.'),
+      confirm: t('memories', 'Delete'),
       cancel: t('memories', 'Cancel'),
     }),
 };

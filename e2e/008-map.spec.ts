@@ -1,9 +1,15 @@
-import { test, expect } from '@playwright/test';
-import { appUrl, e2eHeaders } from './navigation';
+import { expect } from '@playwright/test';
+import { test, appUrl, e2eHeaders, osmTileHits, buildUrl } from './navigation';
 import { DavClient } from './utils';
+import { snap } from './screenshots';
 
 import type { IMapCluster, IDay, IPhoto } from '@typings';
+import type { Page } from '@playwright/test';
+
 import { DATASET } from './dataset';
+
+const SM_BOUNDS = '33.920842,34.084143,-118.553975,-118.411067';
+const DTLA_LON = -118.2437;
 
 test.use({
   extraHTTPHeaders: e2eHeaders({
@@ -20,11 +26,9 @@ test.describe('@api Map', () => {
   // Query map clusters for the Santa Monica + Venice bounding box at zoom level 13.
   test('Query map clusters for Santa Monica and Venice', async ({ request }) => {
     const dav = new DavClient(request);
-    const url = new URL(`${appUrl}/api/map/clusters`);
-    url.searchParams.set('bounds', '33.920842,34.084143,-118.553975,-118.411067');
-    url.searchParams.set('zoom', '13');
+    const url = buildUrl('/api/map/clusters', { bounds: SM_BOUNDS, zoom: '13' });
 
-    const res = await request.get(url.toString());
+    const res = await request.get(url);
     expect(res.ok()).toBeTruthy();
 
     const clusters: IMapCluster[] = await res.json();
@@ -44,7 +48,7 @@ test.describe('@api Map', () => {
         expect(cluster.count).toBeGreaterThan(0);
         expect(cluster.center).toHaveLength(2);
         expect(cluster.preview).toBeDefined();
-        expect(typeof cluster.preview.fileid).toBe('number');
+        expect(typeof cluster.preview?.fileid).toBe('number');
 
         const dSM = distance(cluster.center, SANTA_MONICA_CENTER);
         const dVenice = distance(cluster.center, VENICE_CENTER);
@@ -62,7 +66,7 @@ test.describe('@api Map', () => {
         expect(expectedCity).not.toBeNull();
 
         // Verify the preview photo belongs to the expected city.
-        const info = await dav.imageInfo(cluster.preview.fileid, { basic: '1' });
+        const info = await dav.imageInfo(cluster.preview!.fileid, { basic: '1' });
         expect(info.basename).toBeDefined();
 
         const entry = DATASET[`primary/for-geo/${info.basename!}`];
@@ -78,11 +82,9 @@ test.describe('@api Map', () => {
 
   // Query zoomed-out map clusters covering California (zoom level 6).
   test('Query zoomed-out map clusters for California', async ({ request }) => {
-    const url = new URL(`${appUrl}/api/map/clusters`);
-    url.searchParams.set('bounds', '24.199194,44.871665,-129.699097,-111.406860');
-    url.searchParams.set('zoom', '6');
+    const url = buildUrl('/api/map/clusters', { bounds: '24.199194,44.871665,-129.699097,-111.406860', zoom: '6' });
 
-    const res = await request.get(url.toString());
+    const res = await request.get(url);
     expect(res.ok()).toBeTruthy();
 
     // At zoom 6, California photos are grouped into 2 clusters.
@@ -115,28 +117,108 @@ test.describe('@api Map', () => {
   test('Query timeline days filtered by map bounds', async ({ request }) => {
     // Match the test data from the New York area
     const mapbounds = '40.621510,40.820565,-74.106216,-73.915672';
-    const url = new URL(`${appUrl}/api/days`);
-    url.searchParams.set('mapbounds', mapbounds);
-    url.searchParams.set('nopreload', '1');
+    const url = buildUrl('/api/days', { mapbounds: mapbounds, nopreload: '1' });
 
-    const res = await request.get(url.toString());
+    const res = await request.get(url);
     expect(res.ok()).toBeTruthy();
 
     const days: IDay[] = await res.json();
     expect(days).toStrictEqual([
-      { dayid: 19550, count: 3 },
-      { dayid: 19549, count: 3 },
-      { dayid: 19548, count: 4 },
+      { dayid: 18455, count: 3 },
+      { dayid: 18454, count: 3 },
+      { dayid: 18453, count: 4 },
     ]);
 
     // Query single day details filtered by the same map bounds.
-    const dayUrl = new URL(`${appUrl}/api/days/19550`);
-    dayUrl.searchParams.set('mapbounds', mapbounds);
+    const dayUrl = buildUrl('/api/days/18455', { mapbounds: mapbounds });
 
-    const dayRes = await request.get(dayUrl.toString());
+    const dayRes = await request.get(dayUrl);
     expect(dayRes.ok()).toBeTruthy();
 
     const photos: IPhoto[] = await dayRes.json();
     expect(photos).toHaveLength(3);
   });
+
+  test('Initial position for geo timeline', async ({ request }) => {
+    const res = await request.get(`${appUrl}/api/map/init`);
+    expect(res.ok()).toBeTruthy();
+
+    const data: { pos: { lat: number | string; lon: number | string } | null } = await res.json();
+    expect(data.pos).not.toBeNull();
+    const lat = Number(data.pos!.lat);
+    const lon = Number(data.pos!.lon);
+    expect(Number.isFinite(lat)).toBe(true);
+    expect(Number.isFinite(lon)).toBe(true);
+    expect(lat).toBeGreaterThanOrEqual(-90);
+    expect(lat).toBeLessThanOrEqual(90);
+    expect(lon).toBeGreaterThanOrEqual(-180);
+    expect(lon).toBeLessThanOrEqual(180);
+  });
 });
+
+test.describe('@ui Map', () => {
+  test('Map clusters at Santa Monica then pan past Los Angeles', async ({ page, request }) => {
+    const dav = new DavClient(request);
+
+    await test.step('Open Santa Monica viewport', async (step) => {
+      const mapPage = buildUrl('/map', { b: SM_BOUNDS, z: '13' });
+      await page.goto(mapPage);
+      await expect(page.locator('.split-container')).toBeVisible();
+      await expect(page.locator('.map-matter .leaflet-container')).toBeVisible();
+      await expect(page.locator('.leaflet-marker-icon .preview')).toHaveCount(3);
+
+      const badges = await page.locator('.leaflet-marker-icon .preview .count').allTextContents();
+      expect(badges.map((b) => b.trim()).sort()).toStrictEqual(['3', '3', '4']);
+
+      await expect(page.locator('.split-container .timeline-header .title')).toHaveText('10 photos');
+      for (const base of ['for-geo-020.jpg', 'for-geo-019.jpg', 'for-geo-018.jpg']) {
+        const fileid = await dav.fileid(`/for-geo/${base}`);
+        await expect(page.locator(`.p-outer--${fileid}`)).toBeVisible();
+      }
+      await snap(page, 'map-santa-monica', step);
+    });
+
+    await test.step('Pan east past downtown Los Angeles', async () => {
+      await page.locator('.map-matter .leaflet-container').evaluate((el) => (el as HTMLElement).focus());
+      for (let i = 0; i < 12; i++) {
+        const [, lon] = boundsCenter(currentBounds(page));
+        if (lon > DTLA_LON + 0.03) break;
+        const bBefore = currentBounds(page);
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(() => currentBounds(page)).not.toBe(bBefore);
+      }
+      const [, lon] = boundsCenter(currentBounds(page));
+      expect(lon).toBeGreaterThan(DTLA_LON);
+    });
+
+    await test.step('Check Los Angeles clusters and timeline', async (step) => {
+      await expect(page.locator('.leaflet-marker-icon .preview')).toHaveCount(2);
+
+      const badges = await page.locator('.leaflet-marker-icon .preview .count').allTextContents();
+      expect(badges.map((b) => b.trim()).sort()).toStrictEqual(['2', '8']);
+
+      await expect(page.locator('.split-container .timeline-header .title')).toHaveText('10 photos');
+      for (const base of ['for-geo-010.jpg', 'for-geo-009.jpg', 'for-geo-008.jpg']) {
+        const fileid = await dav.fileid(`/for-geo/${base}`);
+        await expect(page.locator(`.p-outer--${fileid}`)).toBeVisible();
+      }
+
+      // Venice photos from the Santa Monica viewport must be gone even with preloading.
+      for (const base of ['for-geo-015.jpg', 'for-geo-016.jpg', 'for-geo-017.jpg', 'for-geo-018.jpg']) {
+        const fileid = await dav.fileid(`/for-geo/${base}`);
+        await expect(page.locator(`.memories-thumb-${fileid}`)).toHaveCount(0);
+      }
+    });
+
+    expect(osmTileHits).toBeGreaterThan(0);
+  });
+});
+
+function currentBounds(page: Page): string {
+  return new URL(page.url()).searchParams.get('b') ?? '';
+}
+
+function boundsCenter(bounds: string): [number, number] {
+  const [minLat, maxLat, minLon, maxLon] = bounds.split(',').map(Number);
+  return [(minLat + maxLat) / 2, (minLon + maxLon) / 2];
+}

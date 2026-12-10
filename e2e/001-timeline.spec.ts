@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test';
-import { appUrl, e2eHeaders } from './navigation';
+import { expect } from '@playwright/test';
+import { test, appUrl, e2eHeaders, buildUrl } from './navigation';
 import { goldDays, goldDayPhotos } from './dataset-measurements';
 
 import type { IDay, IPhoto } from '@typings';
@@ -82,6 +82,131 @@ test.describe('@api Timeline', () => {
 
     expect(data).toStrictEqual(goldDayPhotos(TIMELINE_PATH, 19354, true));
   });
+
+  test('Filter by video', async ({ request }) => {
+    await test.step('Image-only timeline has no videos', async () => {
+      const url = buildUrl('/api/days', { nopreload: '1', vid: '1' });
+      const res = await request.get(url);
+      expect(res.ok()).toBeTruthy();
+      expect(await res.json()).toStrictEqual([]);
+    });
+
+    // Standalone video from the generated dataset (see e2e_generate_datasets).
+    const headers = e2eHeaders({ timelinePath: '/for-vid' });
+
+    const total: IDay[] = await test.step('Video timeline days', async () => {
+      const totalUrl = buildUrl('/api/days', { nopreload: '1' });
+      const total: IDay[] = await (await request.get(totalUrl, { headers })).json();
+      expect(total).toHaveLength(1);
+      expect(total[0].count).toBe(1);
+
+      const vidUrl = buildUrl('/api/days', { nopreload: '1', vid: '1' });
+      const vidDays: IDay[] = await (await request.get(vidUrl, { headers })).json();
+      expect(vidDays).toStrictEqual(total);
+      return total;
+    });
+
+    await test.step('Video day photos', async () => {
+      const detailUrl = buildUrl('/api/days', { vid: '1' });
+      const photos: IPhoto[] = await (
+        await request.post(detailUrl, {
+          headers,
+          data: { dayIds: total.map((d) => d.dayid) },
+        })
+      ).json();
+      expect(photos).toHaveLength(1);
+      expect(Boolean(photos[0].isvideo)).toBe(true);
+      expect(photos[0].basename).toBe('clip.mp4');
+    });
+  });
+
+  test('Filter by folder views', async ({ request }) => {
+    // /for-default/Nested 1 directly holds test_01.jpg (2023-06-24) and test_02.jpg (2023-04-21),
+    // with test_04.jpg and test_05.jpg nested one level deeper (2023-01-18).
+    await test.step('Folder view lists immediate children', async () => {
+      const url = buildUrl('/api/days', { nopreload: '1', folder: '/for-default/Nested 1' });
+      const days: IDay[] = await (await request.get(url)).json();
+      expect(days).toStrictEqual([
+        { dayid: 19532, count: 1 },
+        { dayid: 19468, count: 1 },
+      ]);
+    });
+
+    await test.step('Flat view includes nested photos', async () => {
+      const url = buildUrl('/api/days', { nopreload: '1', folder: '/for-default/Nested 1', recursive: '1' });
+      const days: IDay[] = await (await request.get(url)).json();
+      expect(days).toStrictEqual([
+        { dayid: 19532, count: 1 },
+        { dayid: 19468, count: 1 },
+        { dayid: 19375, count: 2 },
+      ]);
+    });
+  });
+
+  test('Reverse order', async ({ request }) => {
+    const gold = goldDays(TIMELINE_PATH);
+    expect(gold.length).toBeGreaterThan(1);
+
+    const revUrl = buildUrl('/api/days', { nopreload: '1', reverse: '1' });
+    const rev: IDay[] = await (await request.get(revUrl)).json();
+    expect(rev).toStrictEqual([...gold].reverse());
+
+    const dayId = gold[0].dayid;
+    const revDayUrl = buildUrl(`/api/days/${dayId}`, { reverse: '1' });
+    const revDay: IPhoto[] = await (await request.get(revDayUrl)).json();
+    expect(revDay.map((p) => p.basename)).toStrictEqual(
+      goldDayPhotos(TIMELINE_PATH, dayId)
+        .map((p) => p.basename)
+        .reverse(),
+    );
+  });
+
+  test('Limit day query', async ({ request }) => {
+    const dayIds = goldDays(TIMELINE_PATH)
+      .slice(0, 3)
+      .map((d) => d.dayid);
+    const expected = dayIds.reduce((n, id) => n + goldDayPhotos(TIMELINE_PATH, id).length, 0);
+    expect(expected).toBeGreaterThan(1);
+
+    const oneUrl = buildUrl('/api/days', { limit: '1' });
+    const one: IPhoto[] = await (await request.post(oneUrl, { data: { dayIds } })).json();
+    expect(one).toHaveLength(1);
+
+    const bigUrl = buildUrl('/api/days', { limit: '200' });
+    const big: IPhoto[] = await (await request.post(bigUrl, { data: { dayIds } })).json();
+    expect(big.length).toBe(expected);
+  });
+
+  test('Month view aggregation', async ({ request }) => {
+    const days = goldDays('primary/for-default/');
+    expect(days.length).toBeGreaterThan(0);
+
+    const url = buildUrl('/api/days', { nopreload: '1', monthView: '1' });
+    const months: IDay[] = await (await request.get(url)).json();
+
+    const expected = new Map<number, number>();
+    for (const d of days) {
+      const dt = new Date(d.dayid * 86400 * 1000);
+      const monthId = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), 1) / 86400000;
+      expected.set(monthId, (expected.get(monthId) ?? 0) + d.count);
+    }
+    const gold = [...expected.entries()].map(([dayid, count]) => ({ dayid, count })).sort((a, b) => b.dayid - a.dayid);
+
+    expect(months).toStrictEqual(gold);
+  });
+
+  test('Month view day detail', async ({ request }) => {
+    const url = buildUrl('/api/days', { monthView: '1' });
+    const res = await request.post(url, { data: { dayIds: [20666] } });
+    expect(res.ok()).toBeTruthy();
+
+    const data: IPhoto[] = await res.json();
+    expect(data).toHaveLength(5);
+    for (const photo of data) {
+      expect(photo.dayid).toBe(20666);
+      expect(photo.dayid_real).toBe(20696);
+    }
+  });
 });
 
 // Cleanup unpredictable values from photo object.
@@ -92,8 +217,12 @@ function cleanupPhoto(item: IPhoto): void {
   if (typeof item.fileid !== 'number' || item.fileid <= 0) {
     throw new Error(`Invalid fileid: ${item.fileid}`);
   }
+  if (typeof item.indexed_at !== 'number') {
+    throw new Error(`Invalid indexed_at: ${item.indexed_at}`);
+  }
 
   delete item.etag;
+  delete item.indexed_at;
   item.fileid = 0;
   item.flag = 0;
 }

@@ -311,6 +311,8 @@ final class GenealogyInspect extends Command
             ++$index;
         }
 
-        return "{$bytes} {$units[$index]}";
+        $unit = $units[$index] ?? 'GiB';
+
+        return "{$bytes} {$unit}";
     }
 }

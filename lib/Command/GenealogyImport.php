@@ -41,8 +41,10 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 final class GenealogyImport extends Command
 {
-    public function __construct(private GenealogyQuery $query)
-    {
+    public function __construct(
+        private GenealogyQuery $query,
+        private Util $util,
+    ) {
         parent::__construct();
     }
 
@@ -134,7 +136,7 @@ final class GenealogyImport extends Command
 
         // The plan is computed again inside the transaction, so that what is
         // written is decided against the state the write actually sees.
-        $counts = Util::transaction(function () use ($treeId, $importId, $doc) {
+        $counts = $this->util->transaction(function () use ($treeId, $importId, $doc) {
             $plan = Reconciler::reconcile($this->query->getPeopleForReconcile($treeId), $doc);
 
             return $this->query->applyPlan($treeId, $importId, $doc, $plan);

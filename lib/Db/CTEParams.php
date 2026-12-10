@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\Memories\Db;
+
+use OCP\DB\QueryBuilder\IQueryBuilder;
+
+final class CTEParams
+{
+    private const TOP_FOLDER_IDS = 'topFolderIds';
+    private const FOLDERS_ARCHIVE = 'cteFoldersArchive';
+    private const INCLUDE_HIDDEN = 'cteIncludeHidden';
+    private const FILE_ID = 'cteFileId';
+    private const DOCUMENTS_FOLDER = 'documentsFolder';
+
+    private const BLOCKLIST = 'fnBlocklist';
+    private const BLOCKLIST_COUNT = 'fnBlocklistCount';
+    private const BLOCKLIST_ESCAPE = 'fnBlocklistEscape';
+    private const BLOCKLIST_ESCAPE_CHAR = '\\';
+
+    public static function setTopFolderIds(IQueryBuilder &$query, array $ids): void
+    {
+        $query->setParameter(self::TOP_FOLDER_IDS, array_values($ids), IQueryBuilder::PARAM_INT_ARRAY);
+    }
+
+    public static function setFoldersArchive(IQueryBuilder &$query, bool $enabled = true): void
+    {
+        if ($enabled) {
+            $query->setParameter(self::FOLDERS_ARCHIVE, true, IQueryBuilder::PARAM_BOOL);
+        }
+    }
+
+    public static function isFoldersArchive(IQueryBuilder $query): bool
+    {
+        return \array_key_exists(self::FOLDERS_ARCHIVE, $query->getParameters());
+    }
+
+    public static function setIncludeHidden(IQueryBuilder &$query, bool $enabled = true): void
+    {
+        if ($enabled) {
+            $query->setParameter(self::INCLUDE_HIDDEN, true, IQueryBuilder::PARAM_BOOL);
+        }
+    }
+
+    public static function isIncludeHidden(IQueryBuilder $query): bool
+    {
+        return \array_key_exists(self::INCLUDE_HIDDEN, $query->getParameters());
+    }
+
+    /**
+     * Prune folders with this name (the Documents folder) from the CTE.
+     * Indexing does not set this, so documents stay in the index.
+     */
+    public static function setExcludeDocuments(IQueryBuilder &$query, string $folderName): void
+    {
+        $query->setParameter(self::DOCUMENTS_FOLDER, $folderName, IQueryBuilder::PARAM_STR);
+    }
+
+    public static function isExcludeDocuments(IQueryBuilder $query): bool
+    {
+        return \array_key_exists(self::DOCUMENTS_FOLDER, $query->getParameters());
+    }
+
+    public static function setFileId(IQueryBuilder &$query, int $id): void
+    {
+        $query->setParameter(self::FILE_ID, $id, IQueryBuilder::PARAM_INT);
+    }
+
+    /** @param string[] $patterns */
+    public static function setBlocklist(IQueryBuilder &$query, array $patterns): void
+    {
+        $patterns = array_values($patterns);
+
+        if ([] !== $patterns) {
+            $query->setParameter(
+                self::BLOCKLIST_COUNT,
+                \count($patterns),
+                IQueryBuilder::PARAM_INT,
+            );
+            $query->setParameter(
+                self::BLOCKLIST_ESCAPE,
+                self::BLOCKLIST_ESCAPE_CHAR,
+                IQueryBuilder::PARAM_STR,
+            );
+        }
+
+        foreach ($patterns as $i => $pattern) {
+            $query->setParameter(
+                self::BLOCKLIST."{$i}",
+                $pattern,
+                IQueryBuilder::PARAM_STR,
+            );
+        }
+    }
+
+    public static function getBlocklistCount(IQueryBuilder $query): int
+    {
+        return (int) ($query->getParameters()[self::BLOCKLIST_COUNT] ?? 0);
+    }
+}

@@ -11,6 +11,8 @@ OC.L10N.register(
     "Share" : "Compartir",
     "Favorite" : "Favorite",
     "View in folder" : "Vider in dossier",
+    "Restore" : "Restaurar",
+    "Delete permanently" : "Deler permanentemente",
     "Cancel" : "Cancellar",
     "General" : "General",
     "Info" : "Info",
@@ -33,11 +35,13 @@ OC.L10N.register(
     "Password protected" : "Protegite per contrasigno",
     "Share link" : "Divulgar ligamine",
     "Refresh" : "Refrescar",
+    "OK" : "OK",
     "Home" : "Initio",
     "Previous" : "Previe",
     "Next" : "Proxime",
-    "Undo" : "Disfacer",
-    "Custom" : "Personalisate",
-    "Size" : "Dimension"
+    "Play" : "Reproducer",
+    "Fullscreen" : "Schermo plen",
+    "Pause" : "Pausar",
+    "None" : "Nulle"
 },
 "nplurals=2; plural=(n != 1);");

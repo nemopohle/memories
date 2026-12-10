@@ -72,7 +72,7 @@ final class GenealogyQuery
             ->orderBy('name')
         ;
 
-        return array_map($this->castTree(...), $query->executeQuery()->fetchAll() ?: []);
+        return array_map($this->castTree(...), $query->executeQuery()->fetchAllAssociative());
     }
 
     /**
@@ -88,7 +88,7 @@ final class GenealogyQuery
         $query = $this->connection->getQueryBuilder();
         $query->select('*')->from('memories_gen_trees')->orderBy('id');
 
-        return array_map($this->castTree(...), $query->executeQuery()->fetchAll() ?: []);
+        return array_map($this->castTree(...), $query->executeQuery()->fetchAllAssociative());
     }
 
     /**
@@ -242,7 +242,7 @@ final class GenealogyQuery
             }
 
             if ('' !== $search) {
-                $like = '%'.$query->escapeLikeParameter(mb_strtolower($search)).'%';
+                $like = '%'.$query->getConnection()->escapeLikeParameter(mb_strtolower($search)).'%';
                 $query->andWhere($query->expr()->like(
                     $query->func()->lower('p.name_full'),
                     $query->createNamedParameter($like),
@@ -277,7 +277,7 @@ final class GenealogyQuery
             ->setMaxResults(max(1, min($limit, 500)))
         ;
 
-        $people = array_map($this->castPerson(...), $query->executeQuery()->fetchAll() ?: []);
+        $people = array_map($this->castPerson(...), $query->executeQuery()->fetchAllAssociative());
 
         return ['people' => $people, 'total' => $total];
     }
@@ -573,7 +573,7 @@ final class GenealogyQuery
             ->setMaxResults($limit)
         ;
 
-        return array_map($this->castImport(...), $query->executeQuery()->fetchAll() ?: []);
+        return array_map($this->castImport(...), $query->executeQuery()->fetchAllAssociative());
     }
 
     /**
@@ -609,7 +609,7 @@ final class GenealogyQuery
 
         $ids = array_map(
             static fn (array $row) => (int) $row['id'],
-            $query->executeQuery()->fetchAll() ?: [],
+            $query->executeQuery()->fetchAllAssociative(),
         );
         if ([] === $ids) {
             return [];
@@ -645,7 +645,7 @@ final class GenealogyQuery
 
         $query->orderBy('id', 'DESC')->setMaxResults(500);
 
-        return array_map($this->castConflict(...), $query->executeQuery()->fetchAll() ?: []);
+        return array_map($this->castConflict(...), $query->executeQuery()->fetchAllAssociative());
     }
 
     /**
@@ -858,7 +858,7 @@ final class GenealogyQuery
             $query->andWhere($query->expr()->in('id', $query->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
         }
 
-        return $query->executeQuery()->fetchAll() ?: [];
+        return $query->executeQuery()->fetchAllAssociative();
     }
 
     /**
@@ -873,7 +873,7 @@ final class GenealogyQuery
         ;
 
         $out = [];
-        foreach ($query->executeQuery()->fetchAll() ?: [] as $row) {
+        foreach ($query->executeQuery()->fetchAllAssociative() as $row) {
             $out[(int) $row['person_id']][] = [
                 'kind' => (string) $row['kind'],
                 'value' => (string) $row['value'],
@@ -953,7 +953,7 @@ final class GenealogyQuery
             'person_id' => (int) $row['person_id'],
             'role' => (string) $row['role'],
             'sort' => (int) $row['sort'],
-        ], $query->executeQuery()->fetchAll() ?: []);
+        ], $query->executeQuery()->fetchAllAssociative());
     }
 
     /**
@@ -971,7 +971,7 @@ final class GenealogyQuery
             'id' => (int) $row['id'],
             'family_id' => (int) $row['family_id'],
             'role' => (string) $row['role'],
-        ], $query->executeQuery()->fetchAll() ?: []);
+        ], $query->executeQuery()->fetchAllAssociative());
     }
 
     /**
@@ -986,7 +986,7 @@ final class GenealogyQuery
             ->andWhere($query->expr()->eq('active', $query->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
         ;
 
-        return $query->executeQuery()->fetchAll() ?: [];
+        return $query->executeQuery()->fetchAllAssociative();
     }
 
     /**
@@ -1003,7 +1003,7 @@ final class GenealogyQuery
         ;
 
         $out = [];
-        foreach ($query->executeQuery()->fetchAll() ?: [] as $row) {
+        foreach ($query->executeQuery()->fetchAllAssociative() as $row) {
             $out[(int) $row['person_id']] = [
                 'backend' => (string) $row['backend'],
                 'cluster_id' => (string) $row['cluster_id'],
@@ -1018,8 +1018,8 @@ final class GenealogyQuery
     /**
      * Walk out from a person along parent, partner and child links.
      *
-     * @param array<int, list<array{family_id: int, person_id: int, role: string}>> $byFamily
-     * @param array<int, list<array{family_id: int, person_id: int, role: string}>> $byPerson
+     * @param array<int, list<array{family_id: int, person_id: int, role: string, ...}>> $byFamily
+     * @param array<int, list<array{family_id: int, person_id: int, role: string, ...}>> $byPerson
      *
      * @return array<int, true>
      */

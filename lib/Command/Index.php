@@ -24,7 +24,9 @@ declare(strict_types=1);
 namespace OCA\Memories\Command;
 
 use OCA\Memories\Db\TimelineWrite;
+use OCA\Memories\Exif;
 use OCA\Memories\Service;
+use OCA\Memories\Service\BinExt;
 use OCP\Files\IRootFolder;
 use OCP\IConfig;
 use OCP\IGroupManager;
@@ -75,6 +77,8 @@ final class Index extends Command
         protected IConfig $config,
         protected Service\Index $indexer,
         protected TimelineWrite $tw,
+        protected Exif $exif,
+        protected BinExt $binExt,
     ) {
         parent::__construct();
     }
@@ -111,10 +115,13 @@ final class Index extends Command
         $this->indexer->section = $output->section();
         $this->indexer->verbose = $output->isVerbose();
 
+        // Clean up temp files after each indexed file.
+        $this->indexer->cleanupTemp = true;
+
         try {
             // Use static exiftool process
-            \OCA\Memories\Exif::ensureStaticExiftoolProc();
-            Service\BinExt::testExiftool(); // throws
+            $this->exif->ensureStaticExiftoolProc();
+            $this->binExt->testExiftool(); // throws
 
             // Perform steps based on opts
             $this->checkClear();
@@ -138,7 +145,7 @@ final class Index extends Command
 
             return 1;
         } finally {
-            \OCA\Memories\Exif::closeStaticExiftoolProc();
+            $this->exif->closeStaticExiftoolProc();
         }
     }
 
@@ -175,7 +182,7 @@ final class Index extends Command
         }
 
         $this->output->writeln('Forcing refresh of existing index entries');
-        $this->tw->orphanAll();
+        $this->tw->orphanAll(value: true);
     }
 
     /**
@@ -206,7 +213,7 @@ final class Index extends Command
      */
     protected function runIndex(): void
     {
-        $this->runForUsers(function (IUser $user) {
+        $this->runForUsers(function (IUser $user): void {
             try {
                 $this->indexer->indexUser($user, $this->opts->path);
             } catch (\Exception $e) {

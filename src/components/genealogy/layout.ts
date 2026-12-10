@@ -70,11 +70,7 @@ export type Layout = {
 /**
  * Lay out a set of people and families.
  */
-export function layout(
-  people: IGenealogyPerson[],
-  families: IGenealogyFamily[],
-  rootId?: number | null,
-): Layout {
+export function layout(people: IGenealogyPerson[], families: IGenealogyFamily[], rootId?: number | null): Layout {
   const present = new Set(people.map((p) => p.id));
 
   // Only the parts of a family whose people we actually have
@@ -123,9 +119,7 @@ function assignGenerations(people: IGenealogyPerson[], families: IGenealogyFamil
       }
 
       // Children sit below every parent
-      const parentGen = family.spouses.length
-        ? Math.max(...family.spouses.map((id) => gen.get(id) ?? 0))
-        : -1;
+      const parentGen = family.spouses.length ? Math.max(...family.spouses.map((id) => gen.get(id) ?? 0)) : -1;
 
       if (parentGen >= 0) {
         for (const id of family.children) {
@@ -152,10 +146,7 @@ function assignGenerations(people: IGenealogyPerson[], families: IGenealogyFamil
  * their own children closes those gaps, which is what puts a couple directly
  * over the child they are drawn to.
  */
-function compactGenerations(
-  gen: Map<number, number>,
-  families: IGenealogyFamily[],
-): Map<number, number> {
+function compactGenerations(gen: Map<number, number>, families: IGenealogyFamily[]): Map<number, number> {
   const childrenOf = buildChildren(families);
   const parentsOf = buildParents(families);
   const partnersOf = buildPartners(families);
@@ -436,8 +427,7 @@ function assignCoordinates(
   const childrenOf = buildChildren(families);
   const generations = [...order.keys()].sort((a, b) => a - b);
 
-  const pitch = (left: number, right: number) =>
-    CARD_WIDTH + (partnerOf.get(left)?.has(right) ? GAP_X : GAP_GROUP);
+  const pitch = (left: number, right: number) => CARD_WIDTH + (partnerOf.get(left)?.has(right) ? GAP_X : GAP_GROUP);
 
   // Start from an even row, which is already the final answer for the oldest
   // generation and a sane starting point for the rest.
@@ -461,7 +451,7 @@ function assignCoordinates(
   const unitsOf = (ids: number[]): number[][] => {
     const units: number[][] = [];
 
-    for (let i = 0; i < ids.length; ) {
+    for (let i = 0; i < ids.length;) {
       let end = i + 1;
       while (end < ids.length && partnerOf.get(ids[end - 1])?.has(ids[end])) end++;
       units.push(ids.slice(i, end));

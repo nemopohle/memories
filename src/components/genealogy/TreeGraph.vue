@@ -19,13 +19,13 @@
         :x="node.x"
         :y="node.y"
         :focused="node.id === focusId"
-        @click="$emit('select', $event)"
+        @click="emit('select', $event)"
       />
     </div>
 
     <div class="controls">
       <NcButton
-        type="tertiary"
+        variant="tertiary"
         :aria-label="t('memories', 'Zoom in')"
         :title="t('memories', 'Zoom in')"
         @click="zoomBy(1.25)"
@@ -33,7 +33,7 @@
         <template #icon><PlusIcon :size="20" /></template>
       </NcButton>
       <NcButton
-        type="tertiary"
+        variant="tertiary"
         :aria-label="t('memories', 'Zoom out')"
         :title="t('memories', 'Zoom out')"
         @click="zoomBy(0.8)"
@@ -41,7 +41,7 @@
         <template #icon><MinusIcon :size="20" /></template>
       </NcButton>
       <NcButton
-        type="tertiary"
+        variant="tertiary"
         :aria-label="t('memories', 'Fit to screen')"
         :title="t('memories', 'Fit to screen')"
         @click="fit()"
@@ -52,14 +52,14 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
 
 import PersonCard from './PersonCard.vue';
 
-import { translate as t } from '@services/l10n';
+import { t } from '@services/l10n';
 
 import type { IGenealogyFamily, IGenealogyPerson } from '@typings';
 
@@ -72,22 +72,16 @@ import { CARD_HEIGHT, CARD_WIDTH, layout, type Layout } from './layout';
 const MIN_SCALE = 0.15;
 const MAX_SCALE = 2.5;
 
-export default defineComponent({
+defineOptions({
   name: 'TreeGraph',
+});
 
-  components: { NcButton, PersonCard, PlusIcon, MinusIcon, FitIcon },
-
-  props: {
-    people: {
-      type: Array as PropType<IGenealogyPerson[]>,
-      required: true,
-    },
-    families: {
-      type: Array as PropType<IGenealogyFamily[]>,
-      required: true,
-    },
+const props = withDefaults(
+  defineProps<{
+    people: IGenealogyPerson[];
+    families: IGenealogyFamily[];
     /** Person the view is centred on and highlighted */
-    focusId: { type: Number, default: 0 },
+    focusId?: number;
     /**
      * Person the drawing is built around.
      *
@@ -96,225 +90,226 @@ export default defineComponent({
      * followed every click, opening somebody would rearrange the tree under
      * the reader's eyes.
      */
-    rootId: { type: Number, default: 0 },
+    rootId?: number;
+  }>(),
+  {
+    focusId: 0,
+    rootId: 0,
   },
+);
 
-  emits: {
-    select: (person: IGenealogyPerson) => true,
-  },
+const emit = defineEmits<{
+  select: [person: IGenealogyPerson];
+}>();
 
-  data: () => ({
-    scale: 1,
-    offsetX: 0,
-    offsetY: 0,
+const viewport = useTemplateRef<HTMLElement>('viewport');
 
-    /** Pointers currently down, for drag and pinch */
-    pointers: new Map<number, { x: number; y: number }>(),
-    dragFrom: null as { x: number; y: number; offsetX: number; offsetY: number } | null,
-    pinchFrom: null as { distance: number; scale: number } | null,
-  }),
+const scale = ref(1);
+const offsetX = ref(0);
+const offsetY = ref(0);
 
-  computed: {
-    /**
-     * The geometry of the tree.
-     *
-     * This is a plain computed value: whenever the people or the families
-     * change, the layout is recomputed and Vue re-renders. There is no
-     * separate lifecycle to keep in sync.
-     */
-    view(): Layout {
-      return layout(this.people, this.families, this.rootId || null);
-    },
+/** Pointers currently down, for drag and pinch */
+const pointers = new Map<number, { x: number; y: number }>();
+let dragFrom: { x: number; y: number; offsetX: number; offsetY: number } | null = null;
+let pinchFrom: { distance: number; scale: number } | null = null;
 
-    canvasStyle(): Record<string, string> {
-      return {
-        transform: `translate(${this.offsetX}px, ${this.offsetY}px) scale(${this.scale})`,
-        width: `${this.view.width}px`,
-        height: `${this.view.height}px`,
-      };
-    },
-  },
-
-  watch: {
-    people() {
-      this.$nextTick(() => this.fit());
-    },
-
-    focusId(id: number) {
-      if (id) this.centerOn(id);
-    },
-  },
-
-  mounted() {
-    this.$nextTick(() => this.fit());
-    window.addEventListener('resize', this.fit);
-  },
-
-  beforeDestroy() {
-    window.removeEventListener('resize', this.fit);
-    this.releasePointers();
-  },
-
-  methods: {
-    t,
-
-    /** Scale and centre the tree so all of it is visible. */
-    fit() {
-      const viewport = this.$refs.viewport as HTMLElement | undefined;
-      if (!viewport || !this.view.width || !this.view.height) return;
-
-      const padding = 40;
-      const width = viewport.clientWidth - padding * 2;
-      const height = viewport.clientHeight - padding * 2;
-      if (width <= 0 || height <= 0) return;
-
-      this.scale = Math.min(
-        MAX_SCALE,
-        Math.max(MIN_SCALE, Math.min(width / this.view.width, height / this.view.height, 1)),
-      );
-
-      this.offsetX = (viewport.clientWidth - this.view.width * this.scale) / 2;
-      this.offsetY = padding;
-
-      if (this.focusId) this.centerOn(this.focusId);
-    },
-
-    /** Put one person in the middle of the viewport. */
-    centerOn(id: number) {
-      const viewport = this.$refs.viewport as HTMLElement | undefined;
-      const node = this.view.byId.get(id);
-      if (!viewport || !node) return;
-
-      this.offsetX = viewport.clientWidth / 2 - (node.x + CARD_WIDTH / 2) * this.scale;
-      this.offsetY = viewport.clientHeight / 2 - (node.y + CARD_HEIGHT / 2) * this.scale;
-    },
-
-    /** Zoom around the middle of the viewport. */
-    zoomBy(factor: number) {
-      const viewport = this.$refs.viewport as HTMLElement | undefined;
-      if (!viewport) return;
-
-      this.zoomAt(factor, viewport.clientWidth / 2, viewport.clientHeight / 2);
-    },
-
-    /**
-     * Zoom around a point of the viewport, keeping what is under it in place.
-     */
-    zoomAt(factor: number, px: number, py: number) {
-      const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, this.scale * factor));
-      const applied = next / this.scale;
-
-      this.offsetX = px - (px - this.offsetX) * applied;
-      this.offsetY = py - (py - this.offsetY) * applied;
-      this.scale = next;
-    },
-
-    onWheel(event: WheelEvent) {
-      const viewport = this.$refs.viewport as HTMLElement | undefined;
-      if (!viewport) return;
-
-      const rect = viewport.getBoundingClientRect();
-
-      // A trackpad two finger scroll pans; ctrl or a mouse wheel zooms, which
-      // is what both kinds of input device expect.
-      if (event.ctrlKey || event.deltaMode !== 0 || Math.abs(event.deltaX) < 1) {
-        const factor = Math.exp(-event.deltaY * 0.0015);
-        this.zoomAt(factor, event.clientX - rect.left, event.clientY - rect.top);
-        return;
-      }
-
-      this.offsetX -= event.deltaX;
-      this.offsetY -= event.deltaY;
-    },
-
-    onPointerDown(event: PointerEvent) {
-      // A click on a card must still reach the card
-      if ((event.target as HTMLElement)?.closest?.('.person-card, .controls')) return;
-
-      const viewport = this.$refs.viewport as HTMLElement;
-      viewport.setPointerCapture(event.pointerId);
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-
-      if (this.pointers.size === 1) {
-        this.dragFrom = {
-          x: event.clientX,
-          y: event.clientY,
-          offsetX: this.offsetX,
-          offsetY: this.offsetY,
-        };
-      } else if (this.pointers.size === 2) {
-        this.dragFrom = null;
-        this.pinchFrom = { distance: this.pointerDistance(), scale: this.scale };
-      }
-
-      viewport.addEventListener('pointermove', this.onPointerMove);
-      viewport.addEventListener('pointerup', this.onPointerUp);
-      viewport.addEventListener('pointercancel', this.onPointerUp);
-    },
-
-    onPointerMove(event: PointerEvent) {
-      if (!this.pointers.has(event.pointerId)) return;
-
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-
-      if (this.pinchFrom && this.pointers.size >= 2) {
-        const distance = this.pointerDistance();
-        if (distance > 0) {
-          const viewport = this.$refs.viewport as HTMLElement;
-          const rect = viewport.getBoundingClientRect();
-          const centre = this.pointerCentre();
-
-          const target = Math.min(
-            MAX_SCALE,
-            Math.max(MIN_SCALE, (this.pinchFrom.scale * distance) / this.pinchFrom.distance),
-          );
-
-          this.zoomAt(target / this.scale, centre.x - rect.left, centre.y - rect.top);
-        }
-        return;
-      }
-
-      if (this.dragFrom) {
-        this.offsetX = this.dragFrom.offsetX + (event.clientX - this.dragFrom.x);
-        this.offsetY = this.dragFrom.offsetY + (event.clientY - this.dragFrom.y);
-      }
-    },
-
-    onPointerUp(event: PointerEvent) {
-      this.pointers.delete(event.pointerId);
-
-      if (this.pointers.size < 2) this.pinchFrom = null;
-      if (this.pointers.size === 0) {
-        this.dragFrom = null;
-        this.releasePointers();
-      }
-    },
-
-    releasePointers() {
-      const viewport = this.$refs.viewport as HTMLElement | undefined;
-      if (!viewport) return;
-
-      viewport.removeEventListener('pointermove', this.onPointerMove);
-      viewport.removeEventListener('pointerup', this.onPointerUp);
-      viewport.removeEventListener('pointercancel', this.onPointerUp);
-      this.pointers.clear();
-    },
-
-    pointerDistance(): number {
-      const [a, b] = [...this.pointers.values()];
-      if (!a || !b) return 0;
-
-      return Math.hypot(a.x - b.x, a.y - b.y);
-    },
-
-    pointerCentre(): { x: number; y: number } {
-      const points = [...this.pointers.values()];
-      const sum = points.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 });
-
-      return { x: sum.x / points.length, y: sum.y / points.length };
-    },
-  },
+/**
+ * The geometry of the tree.
+ *
+ * This is a plain computed value: whenever the people or the families
+ * change, the layout is recomputed and Vue re-renders. There is no
+ * separate lifecycle to keep in sync.
+ */
+const view = computed((): Layout => {
+  return layout(props.people, props.families, props.rootId || null);
 });
+
+const canvasStyle = computed((): Record<string, string> => {
+  return {
+    transform: `translate(${offsetX.value}px, ${offsetY.value}px) scale(${scale.value})`,
+    width: `${view.value.width}px`,
+    height: `${view.value.height}px`,
+  };
+});
+
+watch(
+  () => props.people,
+  () => {
+    nextTick(() => fit());
+  },
+);
+
+watch(
+  () => props.focusId,
+  (id: number) => {
+    if (id) centerOn(id);
+  },
+);
+
+onMounted(() => {
+  nextTick(() => fit());
+  window.addEventListener('resize', fit);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', fit);
+  releasePointers();
+});
+
+/** Scale and centre the tree so all of it is visible. */
+function fit() {
+  const el = viewport.value;
+  if (!el || !view.value.width || !view.value.height) return;
+
+  const padding = 40;
+  const width = el.clientWidth - padding * 2;
+  const height = el.clientHeight - padding * 2;
+  if (width <= 0 || height <= 0) return;
+
+  scale.value = Math.min(
+    MAX_SCALE,
+    Math.max(MIN_SCALE, Math.min(width / view.value.width, height / view.value.height, 1)),
+  );
+
+  offsetX.value = (el.clientWidth - view.value.width * scale.value) / 2;
+  offsetY.value = padding;
+
+  if (props.focusId) centerOn(props.focusId);
+}
+
+/** Put one person in the middle of the viewport. */
+function centerOn(id: number) {
+  const el = viewport.value;
+  const node = view.value.byId.get(id);
+  if (!el || !node) return;
+
+  offsetX.value = el.clientWidth / 2 - (node.x + CARD_WIDTH / 2) * scale.value;
+  offsetY.value = el.clientHeight / 2 - (node.y + CARD_HEIGHT / 2) * scale.value;
+}
+
+/** Zoom around the middle of the viewport. */
+function zoomBy(factor: number) {
+  const el = viewport.value;
+  if (!el) return;
+
+  zoomAt(factor, el.clientWidth / 2, el.clientHeight / 2);
+}
+
+/**
+ * Zoom around a point of the viewport, keeping what is under it in place.
+ */
+function zoomAt(factor: number, px: number, py: number) {
+  const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale.value * factor));
+  const applied = next / scale.value;
+
+  offsetX.value = px - (px - offsetX.value) * applied;
+  offsetY.value = py - (py - offsetY.value) * applied;
+  scale.value = next;
+}
+
+function onWheel(event: WheelEvent) {
+  const el = viewport.value;
+  if (!el) return;
+
+  const rect = el.getBoundingClientRect();
+
+  // A trackpad two finger scroll pans; ctrl or a mouse wheel zooms, which
+  // is what both kinds of input device expect.
+  if (event.ctrlKey || event.deltaMode !== 0 || Math.abs(event.deltaX) < 1) {
+    const factor = Math.exp(-event.deltaY * 0.0015);
+    zoomAt(factor, event.clientX - rect.left, event.clientY - rect.top);
+    return;
+  }
+
+  offsetX.value -= event.deltaX;
+  offsetY.value -= event.deltaY;
+}
+
+function onPointerDown(event: PointerEvent) {
+  // A click on a card must still reach the card
+  if ((event.target as HTMLElement)?.closest?.('.person-card, .controls')) return;
+
+  const el = viewport.value;
+  if (!el) return;
+
+  el.setPointerCapture(event.pointerId);
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (pointers.size === 1) {
+    dragFrom = {
+      x: event.clientX,
+      y: event.clientY,
+      offsetX: offsetX.value,
+      offsetY: offsetY.value,
+    };
+  } else if (pointers.size === 2) {
+    dragFrom = null;
+    pinchFrom = { distance: pointerDistance(), scale: scale.value };
+  }
+
+  el.addEventListener('pointermove', onPointerMove);
+  el.addEventListener('pointerup', onPointerUp);
+  el.addEventListener('pointercancel', onPointerUp);
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!pointers.has(event.pointerId)) return;
+
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (pinchFrom && pointers.size >= 2) {
+    const distance = pointerDistance();
+    const el = viewport.value;
+    if (distance > 0 && el) {
+      const rect = el.getBoundingClientRect();
+      const centre = pointerCentre();
+
+      const target = Math.min(MAX_SCALE, Math.max(MIN_SCALE, (pinchFrom.scale * distance) / pinchFrom.distance));
+
+      zoomAt(target / scale.value, centre.x - rect.left, centre.y - rect.top);
+    }
+    return;
+  }
+
+  if (dragFrom) {
+    offsetX.value = dragFrom.offsetX + (event.clientX - dragFrom.x);
+    offsetY.value = dragFrom.offsetY + (event.clientY - dragFrom.y);
+  }
+}
+
+function onPointerUp(event: PointerEvent) {
+  pointers.delete(event.pointerId);
+
+  if (pointers.size < 2) pinchFrom = null;
+  if (pointers.size === 0) {
+    dragFrom = null;
+    releasePointers();
+  }
+}
+
+function releasePointers() {
+  const el = viewport.value;
+  if (!el) return;
+
+  el.removeEventListener('pointermove', onPointerMove);
+  el.removeEventListener('pointerup', onPointerUp);
+  el.removeEventListener('pointercancel', onPointerUp);
+  pointers.clear();
+}
+
+function pointerDistance(): number {
+  const [a, b] = [...pointers.values()];
+  if (!a || !b) return 0;
+
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function pointerCentre(): { x: number; y: number } {
+  const points = [...pointers.values()];
+  const sum = points.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 });
+
+  return { x: sum.x / points.length, y: sum.y / points.length };
+}
 </script>
 
 <style lang="scss" scoped>

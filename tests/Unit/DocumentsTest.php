@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace OCA\Memories\Tests\Unit;
 
 use OCA\Memories\Service\Documents;
-use PHPUnit\Framework\TestCase;
+use OCA\Memories\Tests\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * @internal
- *
- * @covers \OCA\Memories\Service\Documents
  */
+#[CoversClass(Documents::class)]
 final class DocumentsTest extends TestCase
 {
     public function testFolderName(): void

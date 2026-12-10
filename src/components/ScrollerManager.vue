@@ -3,17 +3,18 @@
     class="scroller"
     ref="scroller"
     v-bind:class="{
-      'scrolling-recycler-now': scrollingRecyclerNowTimer,
-      'scrolling-recycler': scrollingRecyclerTimer,
-      'scrolling-now': scrollingNowTimer,
-      scrolling: scrollingTimer,
+      'scrolling-recycler-now': scrollingRecyclerNowTimer.pending,
+      'scrolling-recycler': scrollingRecyclerTimer.pending,
+      'scrolling-now': scrollingNowTimer.pending,
+      scrolling: scrollingTimer.pending,
+      interacting: interacting,
     }"
     @mousemove.passive="mousemove"
     @mouseleave.passive="mouseleave"
     @mousedown.passive="mousedown"
     @mouseup.passive="interactend"
     @touchmove.prevent="touchmove"
-    @touchstart.passive="interactstart"
+    @touchstart.passive="touchstart"
     @touchend.passive="interactend"
     @touchcancel.passive="interactend"
   >
@@ -24,11 +25,11 @@
       class="cursor hv"
       :style="{ transform: hoverCursorTransform }"
       @touchmove.prevent="touchmove"
-      @touchstart.passive="interactstart"
+      @touchstart.passive="touchstart"
       @touchend.passive="interactend"
       @touchcancel.passive="interactend"
     >
-      <div class="text">{{ hoverCursorText }}</div>
+      <div class="text" v-fast-text="hoverCursorText"></div>
       <div class="icon">
         <ScrollUpIcon v-once :size="22" />
         <ScrollDownIcon v-once :size="22" />
@@ -40,7 +41,6 @@
         v-for="tick of visibleTicks"
         :key="tick.key"
         class="tick"
-        :class="{ dash: !tick.text }"
         :style="{ transform: `translateY(calc(${tick.top}px - 50%))` }"
       >
         <span v-if="tick.text">{{ tick.text }}</span>
@@ -49,12 +49,18 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { ref, computed, shallowRef, nextTick, useTemplateRef, toRaw, watch } from 'vue';
+import { useThrottleFn } from '@vueuse/core';
 
-import * as utils from '@services/utils';
+import { vFastText } from '@directives/vFastText';
+import { pointerType } from '@services/viewport';
+import { RenewingTimeout } from '@services/utils/renewing-timeout';
+import * as utils from '@services/utils/common';
+import * as lens from '@services/lens';
+import * as nativex from '@native';
 
-import type { IRow, ITick } from '@typings';
+import type { IRecyclerState, IRow, ITick } from '@typings';
 
 import ScrollUpIcon from 'vue-material-design-icons/MenuUp.vue';
 import ScrollDownIcon from 'vue-material-design-icons/MenuDown.vue';
@@ -65,574 +71,598 @@ const MOBILE_CURSOR_HH = 22; // Half height of the mobile cursor (CSS)
 const YEAR_SHARE = 0.5; // Part of the scroller split evenly between years
 const SCROLLER_BOTTOM_GAP = 16; // Room below the oldest year label (px)
 
-export default defineComponent({
-  name: 'ScrollerManager',
-  components: {
-    ScrollUpIcon,
-    ScrollDownIcon,
-  },
+const VIBRATE_MS = 10; // Duration of tick haptic on mobile
+const VIBRATE_THROTTLE_MS = 40; // Minimum gap between haptic vibrations
 
-  props: {
-    /** Rows from Timeline */
-    rows: {
-      type: Array as PropType<IRow[]>,
-      required: true,
-    },
-    /** Total height */
-    fullHeight: {
-      type: Number,
-      required: true,
-    },
-    /** Actual recycler component */
-    recycler: {
-      type: Object as PropType<VueRecyclerType>,
-      required: false,
-    },
-    /** Recycler before slot component */
-    recyclerBefore: {
-      type: HTMLDivElement,
-      required: false,
-    },
-  },
+const props = defineProps<{
+  /** Rows from Timeline */
+  rows: IRow[];
+  /** Actual recycler component */
+  recycler?: VueRecyclerType | null;
+  /** Shared recycler geometry (mutated in place) */
+  recyclerState: IRecyclerState;
+  /** Recycler before slot component height */
+  beforeHeight: number;
+}>();
 
-  emits: {
-    interactend: () => true,
-    scroll: (event: { current: number; previous: number }) => true,
-  },
+const emit = defineEmits<{
+  interactend: [];
+  scroll: [event: utils.BusEvent['memories.recycler.scroll']];
+}>();
 
-  data: () => ({
-    /** Last known height at adjustment */
-    lastAdjustHeight: 0,
-    /** Height of the entire photo view */
-    recyclerHeight: 100,
-    /** Height of the dynamic top matter */
-    dynTopMatterHeight: 0,
-    /** Space to leave at the top (for the hover cursor) */
-    topPadding: 0,
-    /** Rect of scroller */
-    scrollerRect: null as DOMRect | null,
-    /** Computed ticks */
-    ticks: [] as ITick[],
-    /** Computed cursor top */
-    cursorY: 0,
-    /** Hover cursor top */
-    hoverCursorY: -5,
-    /** Hover cursor text */
-    hoverCursorText: '',
-    /** Scrolling using the scroller */
-    scrollingTimer: 0,
-    /** Scrolling now using the scroller */
-    scrollingNowTimer: 0,
-    /** Scrolling recycler */
-    scrollingRecyclerTimer: 0,
-    /** Scrolling recycler now */
-    scrollingRecyclerNowTimer: 0,
-    /** Recycler scrolling throttle */
-    scrollingRecyclerUpdateTimer: 0,
-    /** View size reflow timer */
-    reflowRequest: false,
-    /** Tick adjust timer */
-    adjustRequest: false,
-    /** Scroller is being moved with interaction */
-    interacting: false,
-    /** Last known scroll position of the recycler */
-    lastKnownRecyclerScroll: 0,
-    /** Track the last requested y position when interacting */
-    lastRequestedRecyclerY: 0,
-  }),
+const scroller = useTemplateRef<HTMLDivElement>('scroller');
+const cursorSt = useTemplateRef<HTMLSpanElement>('cursorSt');
+const hoverCursor = useTemplateRef<HTMLSpanElement>('hoverCursor');
 
-  computed: {
-    refs() {
-      return this.$refs as {
-        scroller?: HTMLDivElement;
-        cursorSt?: HTMLSpanElement;
-        hoverCursor?: HTMLSpanElement;
-      };
-    },
+/** Last known height at adjustment */
+const lastAdjustHeight = ref(0);
+/** Space to leave at the top (for the hover cursor) */
+const topPadding = ref(0);
+/** Rect of scroller */
+let scrollerRect: DOMRect | null = null;
+/** All available ticks */
+let ticks: ITick[] = [];
+/** Visible ticks  */
+const visibleTicks = shallowRef<ITick[]>([]);
+/** Computed cursor top */
+const cursorY = ref(0);
+/** Hover cursor top */
+const hoverCursorY = ref(-5);
+/** Hover cursor text */
+const hoverCursorText = ref('');
+/** Scrolling using the scroller */
+const scrollingTimer = new RenewingTimeout();
+/** Scrolling now using the scroller */
+const scrollingNowTimer = new RenewingTimeout();
+/** Scrolling recycler */
+const scrollingRecyclerTimer = new RenewingTimeout();
+/** Scrolling recycler now */
+const scrollingRecyclerNowTimer = new RenewingTimeout();
+/** Recycler scrolling throttle */
+let scrollingRecyclerUpdateTimer = 0;
+/** Recycler scrolling animation frame */
+let scrollingRecyclerUpdateFrame = 0;
+/** View size reflow requested */
+let reflowRequest = false;
+/** Tick adjust requested */
+let adjustRequest = false;
+/** Scroller is being moved with interaction */
+const interacting = ref(false);
+/** Last known scroll position of the recycler */
+let lastRecyclerLogicalScroll = 0;
+/** Last requested y position when interacting */
+let lastRequestedRecyclerY = NaN;
 
-    /** Get the visible ticks */
-    visibleTicks(): ITick[] {
-      let key = 9999999900;
-      return this.ticks
-        .filter((tick) => tick.s)
-        .map((tick) => {
-          if (tick.text) {
-            tick.key = key = tick.dayId * 100;
-          } else {
-            tick.key = ++key; // days are sorted descending
-          }
-          return tick;
-        });
-    },
+/** Height of usable area */
+const height = computed(() => props.recyclerState.scrollerHeight - topPadding.value);
 
-    /** Height of usable area */
-    height(): number {
-      return this.fullHeight - this.topPadding;
-    },
+/** Position of hover cursor */
+const hoverCursorTransform = computed(() => {
+  const mob = pointerType.isCoarse;
+  const min = topPadding.value + (mob ? 2 : 0); // padding for curvature
+  const max = props.recyclerState.scrollerHeight - (mob ? 6 : 0); // padding for shadow
+  const val = hoverCursorY.value;
+  const clamp = Math.max(min, Math.min(max, val)); // clamp(min, val, max)
+  return `translateY(calc(${clamp}px - 100%))`;
+});
 
-    /** Position of hover cursor */
-    hoverCursorTransform(): string {
-      const mob = utils.isMobile();
-      const min = this.topPadding + (mob ? 2 : 0); // padding for curvature
-      const max = this.fullHeight - (mob ? 6 : 0); // padding for shadow
-      const val = this.hoverCursorY;
-      const clamp = Math.max(min, Math.min(max, val)); // clamp(min, val, max)
-      return `translateY(calc(${clamp}px - 100%))`;
-    },
-  },
+/** Reset state */
+function reset() {
+  ticks = [];
+  visibleTicks.value = [];
+  cursorY.value = 0;
+  hoverCursorY.value = -5;
+  hoverCursorText.value = '';
+  reflowRequest = false;
+  adjustRequest = false;
+  interacting.value = false;
+  lastRecyclerLogicalScroll = 0;
+  lastRequestedRecyclerY = NaN;
 
-  methods: {
-    /** Reset state */
-    reset() {
-      this.ticks = [];
-      this.cursorY = 0;
-      this.hoverCursorY = -5;
-      this.hoverCursorText = '';
-      this.reflowRequest = false;
+  // Clear all timers
+  scrollingTimer.clear();
+  scrollingNowTimer.clear();
+  scrollingRecyclerTimer.clear();
+  scrollingRecyclerNowTimer.clear();
+  clearTimeout(scrollingRecyclerUpdateTimer);
+  scrollingRecyclerUpdateTimer = 0;
+  cancelAnimationFrame(scrollingRecyclerUpdateFrame);
+  scrollingRecyclerUpdateFrame = 0;
+}
 
-      // Clear all timers
-      clearTimeout(this.scrollingTimer);
-      clearTimeout(this.scrollingNowTimer);
-      clearTimeout(this.scrollingRecyclerTimer);
-      clearTimeout(this.scrollingRecyclerNowTimer);
-      clearTimeout(this.scrollingRecyclerUpdateTimer);
-      this.scrollingTimer = 0;
-      this.scrollingNowTimer = 0;
-      this.scrollingRecyclerTimer = 0;
-      this.scrollingRecyclerNowTimer = 0;
-      this.scrollingRecyclerUpdateTimer = 0;
-    },
+/** Recycler scroll event, must be called by timeline */
+function recyclerScrolled(event: Event | null) {
+  // This isn't a renewing timer, it's a scheduled task
+  if (scrollingRecyclerUpdateTimer || scrollingRecyclerUpdateFrame) return;
+  scrollingRecyclerUpdateTimer = window.setTimeout(() => {
+    scrollingRecyclerUpdateTimer = 0;
+    scrollingRecyclerUpdateFrame = window.requestAnimationFrame(() => {
+      scrollingRecyclerUpdateFrame = 0;
+      updateFromRecyclerScroll();
+    });
+  }, 100);
 
-    /** Recycler scroll event, must be called by timeline */
-    recyclerScrolled(event: Event | null) {
-      // This isn't a renewing timer, it's a scheduled task
-      if (this.scrollingRecyclerUpdateTimer) return;
-      this.scrollingRecyclerUpdateTimer = window.setTimeout(() => {
-        this.scrollingRecyclerUpdateTimer = 0;
-        this.updateFromRecyclerScroll();
-      }, 100);
+  // Update that we're scrolling with the recycler
+  scrollingRecyclerNowTimer.set(null, 200);
+  scrollingRecyclerTimer.set(null, 1500);
+}
 
-      // Update that we're scrolling with the recycler
-      utils.setRenewingTimeout(this, 'scrollingRecyclerNowTimer', null, 200);
-      utils.setRenewingTimeout(this, 'scrollingRecyclerTimer', null, 1500);
-    },
+/** Update cursor position from recycler scroll position */
+function updateFromRecyclerScroll() {
+  // Get the scroll position
+  const scroll = props.recyclerState.scrollTop;
+  const logicalScroll = scroll - props.recyclerState.startOffset;
 
-    /** Update cursor position from recycler scroll position */
-    updateFromRecyclerScroll() {
-      // Ignore if dragging the scroller
-      if (this.interacting) return;
+  // Emit scroll event
+  const event = {
+    current: logicalScroll,
+    previous: lastRecyclerLogicalScroll,
+    dynTopMatterVisible: logicalScroll < props.beforeHeight,
+    scrollerInteracting: interacting.value,
+  };
+  lastRecyclerLogicalScroll = logicalScroll;
+  utils.bus.emit('memories.recycler.scroll', event);
+  emit('scroll', event);
 
-      // Get the scroll position
-      const scroll = this.recycler?.$el?.scrollTop || 0;
+  // Ignore if dragging the scroller
+  if (interacting.value) return;
 
-      // Emit scroll event
-      const event = {
-        current: scroll,
-        previous: this.lastKnownRecyclerScroll,
-        dynTopMatterVisible: scroll < this.dynTopMatterHeight,
-      };
-      utils.bus.emit('memories.recycler.scroll', event);
-      this.$emit('scroll', event);
-      this.lastKnownRecyclerScroll = scroll;
+  // Get cursor px position
+  const { top1, top2, y1, y2 } = getCoords(scroll, 'y');
+  const topfrac = y2 === y1 ? 0 : (scroll - y1) / (y2 - y1);
+  const rtop = top1 + (top2 - top1) * (topfrac || 0);
 
-      // Get cursor px position
-      const { top1, top2, y1, y2 } = this.getCoords(scroll, 'y');
-      const topfrac = (scroll - y1) / (y2 - y1);
-      const rtop = top1 + (top2 - top1) * (topfrac || 0);
+  // Always move static cursor to right position
+  cursorY.value = rtop;
 
-      // Always move static cursor to right position
-      this.cursorY = rtop;
+  // Move hover cursor to same position unless hovering
+  // Regardless, we need this call because the internal mapping might have changed
+  if (!pointerType.isCoarse && scroller.value?.matches(':hover')) {
+    moveHoverCursor(hoverCursorY.value);
+  } else {
+    moveHoverCursor(rtop);
+  }
+}
 
-      // Move hover cursor to same position unless hovering
-      // Regardless, we need this call because the internal mapping might have changed
-      if (!utils.isMobile() && this.refs.scroller?.matches(':hover')) {
-        this.moveHoverCursor(this.hoverCursorY);
-      } else {
-        this.moveHoverCursor(rtop);
-      }
-    },
+/** Compute space to leave at the top (hover cursor + gaps) */
+function computeTopPadding() {
+  topPadding.value = hoverCursor.value?.offsetHeight ?? 0;
 
-    /** Re-create tick data in the next frame */
-    async reflow() {
-      if (this.reflowRequest) return;
-      this.reflowRequest = true;
-      await this.$nextTick();
-      this.reflowNow();
-      this.reflowRequest = false;
-    },
+  // Add extra padding for any top elements (top matter, mobile header)
+  scroller.value
+    ?.closest('.memories-timeline.container')
+    ?.querySelectorAll('.timeline-scroller-gap')
+    .forEach((el) => (topPadding.value += el.clientHeight + 1));
+}
 
-    /** Re-create tick data */
-    reflowNow() {
-      // Ignore if not initialized
-      if (!this.recycler?.$refs.wrapper) return;
+/** Recompute top padding when scroller geometry changes. */
+watch(
+  () => [props.recyclerState.scrollerWidth, props.recyclerState.scrollerHeight],
+  () => computeTopPadding(),
+  { flush: 'sync' },
+);
 
-      // Refresh height of recycler
-      this.recyclerHeight = this.recycler?.$refs.wrapper.clientHeight ?? 0;
+/** Re-create tick data in the next frame */
+async function reflow() {
+  if (reflowRequest) return;
+  reflowRequest = true;
+  await nextTick();
+  reflowNow();
+  reflowRequest = false;
+}
 
-      // Recreate ticks data
-      this.recreate();
+/** Re-create tick data */
+function reflowNow() {
+  // Ignore if not initialized
+  if (!props.recycler?.$el) return;
 
-      // Adjust top
-      this.adjustNow();
-    },
+  // Exclude hover cursor height
+  computeTopPadding();
 
-    /** Recreate from scratch */
-    recreate() {
-      // Clear and override any adjust timer
-      this.ticks = [];
-      this.lastAdjustHeight = 0;
+  // Recreate ticks data
+  recreate();
 
-      // Ticks
-      let prevYear = 9999;
-      let prevMonth = 0;
+  // Adjust top
+  adjustNow();
 
-      // Get a new tick
-      const getTick = (dayId: number, isMonth = false, text?: string | number): ITick => ({
-        dayId,
-        isMonth,
-        text,
+  // Update cursors
+  updateFromRecyclerScroll();
+}
+
+/** Recreate from scratch */
+function recreate() {
+  // Clear and override any adjust timer
+  ticks = [];
+  visibleTicks.value = [];
+  lastAdjustHeight.value = 0;
+
+  // Ticks
+  let prevYear = Number.MAX_SAFE_INTEGER;
+  let prevMonth = Number.MAX_SAFE_INTEGER;
+  let prevDayId = Number.MAX_SAFE_INTEGER;
+
+  // Iterate over rows
+  for (const row of toRaw(props.rows)) {
+    if (row.type === 0) {
+      // Create tick
+      const tick: ITick = {
+        dayId: row.dayId,
+        isMonth: false,
+        text: undefined,
         y: 0,
         count: 0,
         topF: 0,
         top: 0,
         s: false,
-      });
-
-      // Iterate over rows
-      for (const row of this.rows) {
-        if (row.type === 0) {
-          // Make date string
-          const dateTaken = utils.dayIdToDate(row.dayId);
-
-          // Create tick
-          const dtYear = dateTaken.getUTCFullYear();
-          const dtMonth = dateTaken.getUTCMonth();
-          const isMonth = dtMonth !== prevMonth || dtYear !== prevYear;
-          const text = dtYear === prevYear ? undefined : dtYear;
-          this.ticks.push(getTick(row.dayId, isMonth, text));
-
-          prevMonth = dtMonth;
-          prevYear = dtYear;
-        }
-      }
-    },
-
-    /**
-     * Update tick positions without truncating the list
-     * This is much cheaper than reflowing the whole thing
-     */
-    async adjust() {
-      if (this.adjustRequest) return;
-      this.adjustRequest = true;
-      await this.$nextTick();
-      this.adjustNow();
-      this.adjustRequest = false;
-    },
-
-    /** Do adjustment synchronously */
-    adjustNow() {
-      // Refresh height of recycler
-      this.recyclerHeight = this.recycler?.$refs.wrapper.clientHeight ?? 0;
-      this.dynTopMatterHeight = this.recyclerBefore?.clientHeight ?? 0;
-
-      // Exclude hover cursor height
-      const hoverCursor = this.refs.hoverCursor;
-      this.topPadding = hoverCursor?.offsetHeight ?? 0;
-
-      // Add extra padding for any top elements (top matter, mobile header)
-      document.querySelectorAll('.timeline-scroller-gap').forEach((el) => {
-        this.topPadding += el.clientHeight + 1;
-      });
-
-      // Start with the first tick. Walk over all rows counting the
-      // y position. When you hit a row with the tick, update y and
-      // top values and move to the next tick.
-      let tickId = 0;
-      let y = this.dynTopMatterHeight;
-      let count = 0;
-
-      // We only need to recompute top and visible ticks if count
-      // of some tick has changed.
-      let needRecomputeTop = false;
-
-      // Check if height changed
-      if (this.lastAdjustHeight !== this.height) {
-        needRecomputeTop = true;
-        this.lastAdjustHeight = this.height;
-      }
-
-      for (const row of this.rows) {
-        // Check if tick is valid
-        if (tickId >= this.ticks.length) break;
-
-        // Check if we hit the next tick
-        const tick = this.ticks[tickId];
-        if (tick.dayId === row.dayId) {
-          tick.y = y;
-
-          // Check if count has changed
-          needRecomputeTop ||= tick.count !== count;
-          tick.count = count;
-
-          // Move to next tick
-          count += row.day.count;
-          tickId++;
-        }
-
-        y += row.size;
-      }
-
-      // Compute visible ticks
-      if (needRecomputeTop) {
-        this.setTicksTop(count);
-        this.computeVisibleTicks();
-      }
-    },
-
-    /** Mark ticks as visible or invisible */
-    computeVisibleTicks() {
-      // Kind of unrelated here, but refresh rect
-      this.scrollerRect = this.refs.scroller!.getBoundingClientRect();
-
-      // Do another pass to figure out which points are visible
-      // This is not as bad as it looks, it's actually 12*O(n)
-      // because there are only 12 months in a year
-      const fontSizePx = parseFloat(getComputedStyle(this.refs.cursorSt!).fontSize);
-      const minGap = fontSizePx + (_m.window.innerWidth <= 768 ? 5 : 2);
-      let prevShow = -9999;
-      for (const [idx, tick] of this.ticks.entries()) {
-        // Conservative
-        tick.s = false;
-
-        // These aren't for showing
-        if (!tick.isMonth) continue;
-
-        // You can't see these anyway, why bother?
-        const minTop = this.topPadding + minGap;
-        const maxTop = this.fullHeight - minGap;
-        if (tick.top < minTop || tick.top > maxTop) continue;
-
-        // Will overlap with the previous tick. Skip anyway.
-        if (tick.top - prevShow < minGap) continue;
-
-        // This is a labelled tick then show it anyway for the sake of best effort
-        if (tick.text) {
-          prevShow = tick.top;
-          tick.s = true;
-          continue;
-        }
-
-        // Lookahead for next labelled tick
-        // If showing this tick would overlap the next one, don't show this one
-        let i = idx + 1;
-        while (i < this.ticks.length) {
-          if (this.ticks[i].text) {
-            break;
-          }
-          i++;
-        }
-        if (i < this.ticks.length) {
-          // A labelled tick was found
-          const nextLabelledTick = this.ticks[i];
-          if (tick.top + minGap > nextLabelledTick.top && nextLabelledTick.top < this.height - minGap) {
-            // make sure this will be shown
-            continue;
-          }
-        }
-
-        // Show this tick
-        tick.s = true;
-        prevShow = tick.top;
-      }
-    },
-
-    setTicksTop(total: number) {
-      // On mobile, move the ticks up by half the height of the cursor
-      // so that the cursor is centered on the tick instead (on desktop, it's at the bottom)
-      const displayPadding = utils.isMobile() ? -MOBILE_CURSOR_HH : 0;
-
-      // Upstream places ticks purely by photo count, so years with few
-      // photos (old scans) shrink to a few pixels at the bottom and their
-      // labels disappear. Mix in an even share per year, so every year
-      // gets some room while busy years still get more.
-      const yearStarts: number[] = [];
-      this.ticks.forEach((tick, i) => tick.text !== undefined && yearStarts.push(i));
-      const years = Math.max(1, yearStarts.length);
-
-      // Leave room below the oldest year, so its label is not cut off
-      const usable = Math.max(0, this.height - SCROLLER_BOTTOM_GAP);
-
-      let g = -1;
-      for (const [i, tick] of this.ticks.entries()) {
-        if (g + 1 < yearStarts.length && yearStarts[g + 1] === i) g++;
-
-        const start = this.ticks[yearStarts[g]]?.count ?? 0;
-        const end = g + 1 < yearStarts.length ? this.ticks[yearStarts[g + 1]].count : total;
-        const within = end > start ? (tick.count - start) / (end - start) : 0;
-        const byYear = (Math.max(0, g) + within) / years;
-        const byCount = total ? tick.count / total : 0;
-        const frac = (1 - YEAR_SHARE) * byCount + YEAR_SHARE * byYear;
-
-        // Set topF (float) and top (rounded) values
-        tick.topF = this.topPadding + usable * frac;
-        tick.top = utils.roundHalf(tick.topF) + displayPadding;
-      }
-    },
-
-    /** Change actual position of the hover cursor */
-    moveHoverCursor(y: number) {
-      this.hoverCursorY = y;
-
-      // Get index of previous tick
-      let idx = utils.binarySearch(this.ticks, y, 'topF');
-      if (idx === 0) {
-        // use this tick
-      } else if (idx >= 1 && idx <= this.ticks.length) {
-        idx = idx - 1;
-      } else {
-        return;
-      }
-
-      // DayId of current hover
-      const dayId = this.ticks[idx]?.dayId;
-
-      // Special days
-      if (dayId === undefined) {
-        this.hoverCursorText = '';
-        return;
-      }
-
-      const date = utils.dayIdToDate(dayId);
-      this.hoverCursorText = utils.getShortDateStr(date) ?? '';
-    },
-
-    /** Handle mouse hover */
-    mousemove(event: MouseEvent) {
-      if (event.buttons) {
-        this.mousedown(event);
-      }
-      this.moveHoverCursor(event.offsetY);
-    },
-
-    /** Handle mouse leave */
-    mouseleave(event: MouseEvent) {
-      this.interactend();
-      this.moveHoverCursor(this.cursorY);
-    },
-
-    /** Binary search and get coords surrounding position */
-    getCoords(y: number, field: 'topF' | 'y') {
-      // If no ticks are available, return a linear interpolation
-      if (!this.ticks.length) {
-        // Include the dynamic top matter height here because
-        // this will likely be used when there are zero rows
-        return {
-          top1: this.topPadding,
-          top2: this.fullHeight,
-          y1: 0,
-          y2: this.recyclerHeight + this.dynTopMatterHeight,
-        };
-      }
-
-      // Get index of previous tick
-      const idx = utils.binarySearch(this.ticks, y, field);
-
-      // Position is before the first tick; choose first
-      if (idx <= 0) {
-        const tick = this.ticks[0];
-        return {
-          top1: this.topPadding,
-          top2: tick.topF,
-          y1: 0,
-          y2: tick.y,
-        };
-      }
-
-      // Position is after the last tick; choose last
-      if (idx >= this.ticks.length) {
-        const tick = this.ticks[this.ticks.length - 1];
-        return {
-          top1: tick.topF,
-          top2: this.fullHeight,
-          y1: tick.y,
-          y2: this.recyclerHeight,
-        };
-      }
-
-      // Somewhere in the middle
-      const tick1 = this.ticks[idx - 1];
-      const tick2 = this.ticks[idx];
-      return {
-        top1: tick1.topF,
-        top2: tick2.topF,
-        y1: tick1.y,
-        y2: tick2.y,
       };
-    },
 
-    /** Move to given scroller Y */
-    moveto(y: number, snap: boolean) {
-      // Move cursor immediately to prevent jank
-      this.cursorY = y;
-      this.hoverCursorY = y;
+      // Check if this should be shown.
+      const dateTaken = utils.dayIdToDate(row.dayId);
+      const dtYear = dateTaken.getUTCFullYear();
+      const dtMonth = dateTaken.getUTCMonth();
+      const dtDayId = row.dayId;
 
-      const { top1, top2, y1, y2 } = this.getCoords(y, 'topF');
-      const yfrac = (y - top1) / (top2 - top1);
-      const ry = y1 + (y2 - y1) * (yfrac || 0);
-      const targetY = snap ? y1 + SNAP_OFFSET : ry;
-
-      if (this.lastRequestedRecyclerY !== targetY) {
-        this.lastRequestedRecyclerY = targetY;
-        this.recycler?.scrollToPosition(targetY);
+      // Mark a tick visible whenever the month or year changes.
+      if (dtMonth !== prevMonth || dtYear !== prevYear) {
+        tick.isMonth = true;
       }
 
-      this.handleScroll();
-    },
+      // Show the year when it changes. In DESC sort, we assign the year
+      // from the previous tick here, so it shows at the lower boundary of
+      // the previous year. This means that the tick text is deliberately
+      // mismatched with the year / row that it actually matches.
+      if (dtYear !== prevYear) {
+        const textDayId = dtDayId > prevDayId ? dtDayId : prevDayId;
+        const textYear = dtDayId > prevDayId ? dtYear : prevYear;
 
-    /** Handle mouse click */
-    mousedown(event: MouseEvent) {
-      this.interactstart(); // end called on mouseup
-      this.moveto(event.offsetY, false);
-    },
+        // Never set the year for special fake days with meaningless dayIds.
+        if (textDayId !== Number.MAX_SAFE_INTEGER && textDayId !== lens.TOP_RESULTS_DAYID) {
+          tick.text = textYear;
+        }
+      }
 
-    /** Handle touch */
-    touchmove(event: TouchEvent) {
-      if (!this.scrollerRect) return;
-      let y = event.targetTouches[0].pageY - this.scrollerRect.top;
-      y = Math.max(this.topPadding, y + MOBILE_CURSOR_HH); // middle of touch finger
+      ticks.push(tick);
+      prevYear = dtYear;
+      prevMonth = dtMonth;
+      prevDayId = dtDayId;
+    }
+  }
+}
 
-      // Snap to nearest tick if there are a lot of rows
-      const snap = this.rows.length > SNAP_MIN_ROWS;
-      this.moveto(y, snap);
-    },
+/**
+ * Update tick positions without truncating the list
+ * This is much cheaper than reflowing the whole thing
+ */
+async function adjust() {
+  if (adjustRequest) return;
+  adjustRequest = true;
+  await nextTick();
+  adjustNow();
+  adjustRequest = false;
+}
 
-    interactstart() {
-      this.interacting = true;
-    },
+/** Do adjustment synchronously */
+function adjustNow() {
+  // Start with the first tick. Walk over all rows counting the
+  // y position. When you hit a row with the tick, update y and
+  // top values and move to the next tick.
+  let tickId = 0;
+  let y = props.beforeHeight + props.recyclerState.startOffset;
+  let count = 0;
 
-    interactend() {
-      this.interacting = false;
-      this.recyclerScrolled(null); // make sure final position is correct
-      this.$emit('interactend'); // tell recycler to load stuff
-      this.recycler?.$el.focus(); // give focus back to recycler
-    },
+  // We only need to recompute top and visible ticks if count
+  // of some tick has changed.
+  let needRecomputeTop = false;
 
-    /** Update scroller is being used to scroll recycler */
-    handleScroll() {
-      utils.setRenewingTimeout(this, 'scrollingNowTimer', null, 200);
-      utils.setRenewingTimeout(this, 'scrollingTimer', null, 1500);
-    },
-  },
+  // Check if height changed
+  if (lastAdjustHeight.value !== height.value) {
+    needRecomputeTop = true;
+    lastAdjustHeight.value = height.value;
+  }
+
+  for (const row of toRaw(props.rows)) {
+    // Check if tick is valid
+    if (tickId >= ticks.length) break;
+
+    // Check if we hit the next tick
+    const tick = ticks[tickId];
+    if (tick.dayId === row.dayId) {
+      tick.y = y;
+
+      // Check if count has changed
+      needRecomputeTop ||= tick.count !== count;
+      tick.count = count;
+
+      // Move to next tick
+      count += row.day.count;
+      tickId++;
+    }
+
+    y += row.size;
+  }
+
+  // Compute visible ticks
+  if (needRecomputeTop) {
+    setTicksTop(count);
+    computeVisibleTicks();
+    updateVisibleTicks();
+  }
+}
+
+/** Mark ticks as visible or invisible */
+function computeVisibleTicks() {
+  // Do another pass to figure out which points are visible
+  // This is not as bad as it looks, it's actually 12*O(n)
+  // because there are only 12 months in a year
+  const fontSizePx = parseFloat(getComputedStyle(cursorSt.value!).fontSize);
+  const minGap = fontSizePx + (pointerType.isCoarse ? 5 : 2);
+  let prevShow = -9999;
+  for (const [idx, tick] of ticks.entries()) {
+    // Conservative
+    tick.s = false;
+
+    // These aren't for showing
+    if (!tick.isMonth) continue;
+
+    // You can't see these anyway, why bother?
+    const minTop = topPadding.value + minGap;
+    const maxTop = props.recyclerState.scrollerHeight - minGap;
+    if (tick.top < minTop || tick.top > maxTop) continue;
+
+    // Will overlap with the previous tick. Skip anyway.
+    if (tick.top - prevShow < minGap) continue;
+
+    // This is a labelled tick then show it anyway for the sake of best effort
+    if (tick.text) {
+      prevShow = tick.top;
+      tick.s = true;
+      continue;
+    }
+
+    // Lookahead for next labelled tick
+    // If showing this tick would overlap the next one, don't show this one
+    let i = idx + 1;
+    while (i < ticks.length) {
+      if (ticks[i].text) {
+        break;
+      }
+      i++;
+    }
+    if (i < ticks.length) {
+      // A labelled tick was found
+      const nextLabelledTick = ticks[i];
+      if (tick.top + minGap > nextLabelledTick.top && nextLabelledTick.top < height.value - minGap) {
+        // make sure this will be shown
+        continue;
+      }
+    }
+
+    // Show this tick
+    tick.s = true;
+    prevShow = tick.top;
+  }
+}
+
+/** Refresh visible ticks from ticks */
+function updateVisibleTicks() {
+  let key = 9999999900;
+  const visible: ITick[] = [];
+  for (const tick of ticks) {
+    if (!tick.s) continue;
+    if (tick.text) {
+      tick.key = key = tick.dayId * 100;
+    } else {
+      tick.key = ++key; // days are sorted descending
+    }
+    visible.push(tick);
+  }
+  visibleTicks.value = visible;
+}
+
+function setTicksTop(total: number) {
+  // On mobile, move the ticks up by half the height of the cursor
+  // so that the cursor is centered on the tick instead (on desktop, it's at the bottom)
+  const displayPadding = pointerType.isCoarse ? -MOBILE_CURSOR_HH : 0;
+
+  // Upstream places ticks purely by photo count, so years with few
+  // photos (old scans) shrink to a few pixels at the bottom and their
+  // labels disappear. Mix in an even share per year, so every year
+  // gets some room while busy years still get more.
+  const yearStarts: number[] = [];
+  ticks.forEach((tick, i) => tick.text !== undefined && yearStarts.push(i));
+  const years = Math.max(1, yearStarts.length);
+
+  // Leave room below the oldest year, so its label is not cut off
+  const usable = Math.max(0, height.value - SCROLLER_BOTTOM_GAP);
+
+  let g = -1;
+  for (const [i, tick] of ticks.entries()) {
+    if (g + 1 < yearStarts.length && yearStarts[g + 1] === i) g++;
+
+    const start = ticks[yearStarts[g]]?.count ?? 0;
+    const end = g + 1 < yearStarts.length ? ticks[yearStarts[g + 1]].count : total;
+    const within = end > start ? (tick.count - start) / (end - start) : 0;
+    const byYear = (Math.max(0, g) + within) / years;
+    const byCount = total ? tick.count / total : 0;
+    const frac = (1 - YEAR_SHARE) * byCount + YEAR_SHARE * byYear;
+
+    // Set topF (float) and top (rounded) values
+    tick.topF = topPadding.value + usable * frac;
+    tick.top = utils.roundHalf(tick.topF) + displayPadding;
+  }
+}
+
+/** Change actual position of the hover cursor */
+function moveHoverCursor(y: number) {
+  hoverCursorY.value = y;
+
+  // Get index of previous tick
+  let idx = utils.binarySearch(ticks, y, 'topF');
+  if (idx === 0) {
+    // use this tick
+  } else if (idx >= 1 && idx <= ticks.length) {
+    idx = idx - 1;
+  } else {
+    return;
+  }
+
+  // DayId of current hover
+  const dayId = ticks[idx]?.dayId;
+
+  // Special days
+  if (dayId === undefined) {
+    hoverCursorText.value = '';
+    return;
+  } else if (dayId === lens.TOP_RESULTS_DAYID) {
+    hoverCursorText.value = lens.TOP_RESULTS_TEXT;
+    return;
+  }
+
+  const date = utils.dayIdToDate(dayId);
+  hoverCursorText.value = utils.getShortDateStr(date) ?? '';
+}
+
+/** Handle mouse hover */
+function mousemove(event: MouseEvent) {
+  if (event.buttons) {
+    mousedown(event);
+  }
+  moveHoverCursor(event.offsetY);
+}
+
+/** Handle mouse leave */
+function mouseleave(event: MouseEvent) {
+  interactend();
+  moveHoverCursor(cursorY.value);
+}
+
+/** Binary search and get coords surrounding position */
+function getCoords(y: number, field: 'topF' | 'y') {
+  // If no ticks are available, return a linear interpolation
+  if (!ticks.length) {
+    // Include the dynamic top matter height here because
+    // this will likely be used when there are zero rows
+    return {
+      top1: topPadding.value,
+      top2: props.recyclerState.scrollerHeight,
+      y1: 0,
+      y2: props.recyclerState.wrapperHeight + props.beforeHeight,
+    };
+  }
+
+  // Get index of previous tick
+  const idx = utils.binarySearch(ticks, y, field);
+
+  // Position is before the first tick; choose first
+  if (idx <= 0) {
+    const tick = ticks[0];
+    return {
+      top1: topPadding.value,
+      top2: tick.topF,
+      y1: 0,
+      y2: tick.y,
+    };
+  }
+
+  // Position is after the last tick; choose last
+  if (idx >= ticks.length) {
+    const tick = ticks.at(-1)!;
+    return {
+      top1: tick.topF,
+      top2: props.recyclerState.scrollerHeight,
+      y1: tick.y,
+      y2: props.recyclerState.wrapperHeight + props.beforeHeight,
+    };
+  }
+
+  // Somewhere in the middle
+  const tick1 = ticks[idx - 1];
+  const tick2 = ticks[idx];
+  return {
+    top1: tick1.topF,
+    top2: tick2.topF,
+    y1: tick1.y,
+    y2: tick2.y,
+  };
+}
+
+/** Move to given scroller Y */
+function moveto(y: number, snap: boolean) {
+  // Move cursor immediately to prevent jank
+  cursorY.value = y;
+  moveHoverCursor(y);
+
+  const { top1, top2, y1, y2 } = getCoords(y, 'topF');
+  const yfrac = top2 === top1 ? 0 : (y - top1) / (top2 - top1);
+  const ry = y1 + (y2 - y1) * (yfrac || 0);
+  const targetY = snap ? y1 + SNAP_OFFSET : ry;
+
+  if (lastRequestedRecyclerY !== targetY) {
+    lastRequestedRecyclerY = targetY;
+    props.recycler?.scrollToPosition(targetY);
+    if (snap) vibrateTick();
+  }
+
+  handleScroll();
+}
+
+/** Handle mouse click */
+function mousedown(event: MouseEvent) {
+  interactstart(); // end called on mouseup
+  moveto(event.offsetY, false);
+}
+/** Handle touch start */
+function touchstart(event: TouchEvent) {
+  scrollerRect = scroller.value?.getBoundingClientRect() ?? null;
+  interactstart();
+}
+
+/** Handle touch move */
+function touchmove(event: TouchEvent) {
+  if (!scrollerRect) return;
+  let y = event.targetTouches[0].clientY - scrollerRect.top;
+  y = Math.max(topPadding.value, y + MOBILE_CURSOR_HH); // middle of touch finger
+
+  // Snap to nearest tick if there are a lot of rows
+  const snap = props.rows.length > SNAP_MIN_ROWS;
+  moveto(y, snap);
+}
+
+function interactstart() {
+  interacting.value = true;
+}
+
+function interactend() {
+  interacting.value = false;
+  scrollingTimer.clear();
+  scrollingNowTimer.clear();
+  recyclerScrolled(null); // make sure final position is correct
+  emit('interactend'); // tell recycler to load stuff
+  props.recycler?.$el.focus(); // give focus back to recycler
+}
+
+/** Update scroller is being used to scroll recycler */
+function handleScroll() {
+  scrollingNowTimer.set(null, 200);
+  scrollingTimer.set(null, 1500);
+}
+
+/** Tiny haptic tick while dragging the handle on mobile */
+const vibrateTick = useThrottleFn(() => {
+  if (pointerType.isCoarse) nativex.vibrate(VIBRATE_MS);
+}, VIBRATE_THROTTLE_MS);
+
+defineExpose({
+  reset,
+  reflow,
+  adjust,
+  recyclerScrolled,
+  interacting,
+  scrollingRecyclerNowTimer,
 });
 </script>
 
 <style lang="scss" scoped>
-@mixin phone {
-  @media (max-width: 768px) {
-    @content;
-  }
-}
-
 .scroller {
   contain: layout style;
   overflow-y: clip;
@@ -651,10 +681,12 @@ export default defineComponent({
   opacity: 1;
 
   // On phone, there is no point of hover, so just hide it when not scrolling
-  @include phone {
+  @media (pointer: coarse) {
     opacity: 0;
     visibility: hidden;
-    &.scrolling-recycler {
+
+    &.scrolling-recycler,
+    &.interacting {
       opacity: 1;
       visibility: visible;
     }
@@ -676,22 +708,23 @@ export default defineComponent({
     transition: transform 0.2s linear;
     z-index: 1;
 
-    &.dash {
+    &:not(:has(span)) {
       height: 4px;
       width: 4px;
       border-radius: 50%;
       background-color: var(--color-main-text);
       opacity: 0.15;
       display: block;
-      @include phone {
+      @media (pointer: coarse) {
         display: none;
       }
     }
 
-    @include phone {
+    @media (pointer: coarse) {
       background-color: var(--color-main-background);
-      padding: 4px;
+      padding: 5px;
       border-radius: 4px;
+      font-size: 0.85em;
     }
   }
 
@@ -703,6 +736,7 @@ export default defineComponent({
     min-width: 100%;
     min-height: 1.5px;
     will-change: transform;
+    contain: layout style;
 
     &.st {
       font-size: 0.75em;
@@ -726,10 +760,10 @@ export default defineComponent({
         color: var(--color-main-text);
         opacity: 0.75;
 
-        :deep > .menu-up-icon {
+        > :deep(.menu-up-icon) {
           transform: translate(-3px, 4px);
         }
-        :deep > .menu-down-icon {
+        > :deep(.menu-down-icon) {
           transform: translate(-3px, -6px);
         }
       }
@@ -746,20 +780,16 @@ export default defineComponent({
   }
 
   // Hide ticks on mobile unless hovering
-  @include phone {
+  @media (pointer: coarse) {
     // Shift pointer events to hover cursor
     pointer-events: none;
     .cursor.hv {
       pointer-events: all;
     }
 
+    $ticks-right: 58px;
     > .ticks-container > .tick {
-      right: 40px;
-    }
-    &:not(.scrolling) {
-      > .ticks-container {
-        display: none;
-      }
+      right: $ticks-right;
     }
 
     .cursor.hv {
@@ -769,12 +799,40 @@ export default defineComponent({
       height: 44px;
       width: 44px;
       border-radius: 22px;
+
       > .text {
-        display: none;
+        position: absolute;
+        right: $ticks-right + 14px;
+        top: 50%;
+        transform: translateY(-50%);
+        z-index: 101;
+        pointer-events: none;
+        background-color: var(--color-main-background);
+        box-shadow: -1px 2px 8px -5px #000;
+        border-radius: 6px;
+        padding: 2px 6px;
+        font-size: 1.1em;
+        white-space: nowrap;
       }
       > .icon {
         display: block;
       }
+    }
+
+    > .ticks-container,
+    .cursor.hv > .text {
+      opacity: 0;
+      visibility: hidden;
+      transition:
+        opacity 0.1s ease-out,
+        visibility 0s 0.1s;
+    }
+
+    &:is(.scrolling, .interacting) > .ticks-container,
+    &:is(.scrolling, .interacting) .cursor.hv > .text {
+      opacity: 1;
+      visibility: visible;
+      transition: none;
     }
 
     .cursor.st {

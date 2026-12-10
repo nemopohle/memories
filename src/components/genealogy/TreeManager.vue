@@ -15,8 +15,8 @@
           :placeholder="t('memories', 'Archive')"
           :clearable="false"
         />
-        <NcTextField :value.sync="newName" :label="t('memories', 'Name of the tree')" />
-        <NcButton type="primary" :disabled="!newArchive || creating" @click="create">
+        <NcTextField v-model="newName" :label="t('memories', 'Name of the tree')" />
+        <NcButton variant="primary" :disabled="!newArchive || creating" @click="create">
           {{ t('memories', 'Create') }}
         </NcButton>
       </div>
@@ -55,12 +55,12 @@
         <div class="actions" v-if="tree.writable">
           <input ref="file" type="file" accept=".ged,.gedcom,text/plain" hidden @change="onFile" />
 
-          <NcButton type="primary" :disabled="uploading" @click="chooseFile">
+          <NcButton variant="primary" :disabled="uploading" @click="chooseFile">
             <template #icon><UploadIcon :size="18" /></template>
             {{ lastImport ? t('memories', 'Update GEDCOM') : t('memories', 'Import GEDCOM') }}
           </NcButton>
 
-          <NcButton type="tertiary" @click="confirmDelete">
+          <NcButton variant="tertiary" @click="confirmDelete">
             <template #icon><DeleteIcon :size="18" /></template>
             {{ t('memories', 'Delete tree') }}
           </NcButton>
@@ -85,7 +85,14 @@
           </li>
           <li class="removed">
             <span class="sign">−</span>
-            {{ n('memories', '%n person no longer in the file', '%n people no longer in the file', preview.summary.removed) }}
+            {{
+              n(
+                'memories',
+                '%n person no longer in the file',
+                '%n people no longer in the file',
+                preview.summary.removed,
+              )
+            }}
           </li>
           <li class="restored" v-if="preview.summary.restored">
             <span class="sign">↺</span>
@@ -118,7 +125,9 @@
             </li>
           </ul>
           <p class="hint">
-            {{ t('memories', 'They are hidden, not deleted. Their photo assignments are kept and come back with them.') }}
+            {{
+              t('memories', 'They are hidden, not deleted. Their photo assignments are kept and come back with them.')
+            }}
           </p>
         </details>
 
@@ -132,17 +141,26 @@
         </details>
 
         <details v-if="preview.warnings.length" class="details warnings">
-          <summary>{{ n('memories', '%n warning while reading the file', '%n warnings while reading the file', preview.warnings.length) }}</summary>
+          <summary>
+            {{
+              n(
+                'memories',
+                '%n warning while reading the file',
+                '%n warnings while reading the file',
+                preview.warnings.length,
+              )
+            }}
+          </summary>
           <ul class="rows">
             <li v-for="(warning, index) of preview.warnings" :key="index">{{ warning }}</li>
           </ul>
         </details>
 
         <div class="actions">
-          <NcButton type="primary" :disabled="applying" @click="apply">
+          <NcButton variant="primary" :disabled="applying" @click="apply">
             {{ t('memories', 'Apply changes') }}
           </NcButton>
-          <NcButton type="tertiary" :disabled="applying" @click="cancel">
+          <NcButton variant="tertiary" :disabled="applying" @click="cancel">
             {{ t('memories', 'Cancel') }}
           </NcButton>
         </div>
@@ -181,215 +199,213 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
 
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
-import NcTextField from '@nextcloud/vue/dist/Components/NcTextField.js';
-import NcSelect from '@nextcloud/vue/dist/Components/NcSelect.js';
-import NcProgressBar from '@nextcloud/vue/dist/Components/NcProgressBar.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
+import NcTextField from '@nextcloud/vue/components/NcTextField';
+import NcSelect from '@nextcloud/vue/components/NcSelect';
+import NcProgressBar from '@nextcloud/vue/components/NcProgressBar';
 
-import { translate as t, translatePlural as n } from '@services/l10n';
-import { showError, showSuccess } from '@nextcloud/dialogs';
+import { t, n } from '@services/l10n';
+import { showError, showSuccess, confirmDestructive } from '@services/utils/dialog';
+import { getLongDateStr } from '@services/utils/date';
 import * as dav from '@services/dav';
-import * as utils from '@services/utils';
 
 import type { IArchive, IGenealogyImport, IImportPreview, ITree } from '@typings';
 
 import UploadIcon from 'vue-material-design-icons/Upload.vue';
 import DeleteIcon from 'vue-material-design-icons/Delete.vue';
 
-export default defineComponent({
+defineOptions({
   name: 'TreeManager',
-
-  components: { NcButton, NcTextField, NcSelect, NcProgressBar, UploadIcon, DeleteIcon },
-
-  props: {
-    tree: { type: Object as PropType<ITree | null>, default: null },
-    archives: { type: Array as PropType<IArchive[]>, default: () => [] },
-  },
-
-  emits: {
-    /** A tree was created, imported into or deleted */
-    changed: () => true,
-  },
-
-  data: () => ({
-    newArchive: null as IArchive | null,
-    newName: '',
-    creating: false,
-
-    uploading: false,
-    progress: 0,
-    preview: null as IImportPreview | null,
-    applying: false,
-
-    imports: [] as IGenealogyImport[],
-  }),
-
-  computed: {
-    writableArchives(): IArchive[] {
-      return this.archives.filter((archive) => archive.writable);
-    },
-
-    lastImport(): IGenealogyImport | null {
-      return this.imports[0] ?? this.tree?.last_import ?? null;
-    },
-  },
-
-  watch: {
-    'tree.id'() {
-      this.preview = null;
-      this.loadHistory();
-    },
-
-    newArchive(archive: IArchive | null) {
-      // Offer the archive name as the tree name, but let it be edited
-      if (archive && !this.newName) this.newName = archive.name;
-    },
-  },
-
-  mounted() {
-    this.loadHistory();
-  },
-
-  methods: {
-    t,
-    n,
-
-    formatDate(seconds: number): string {
-      return utils.getLongDateStr(new Date(seconds * 1000), false, true);
-    },
-
-    async loadHistory() {
-      if (!this.tree) {
-        this.imports = [];
-        return;
-      }
-
-      try {
-        this.imports = await dav.getImports(this.tree.id);
-      } catch (e) {
-        console.error(e);
-      }
-    },
-
-    async create() {
-      if (!this.newArchive) return;
-
-      this.creating = true;
-      try {
-        await dav.createTree(this.newName || this.newArchive.name, this.newArchive.folder_id);
-        this.newName = '';
-        this.newArchive = null;
-        this.$emit('changed');
-      } catch (e) {
-        console.error(e);
-        showError(t('memories', 'Could not create the tree'));
-      } finally {
-        this.creating = false;
-      }
-    },
-
-    chooseFile() {
-      (this.$refs.file as HTMLInputElement)?.click();
-    },
-
-    /**
-     * Upload the file and show what it would change.
-     *
-     * The server writes nothing at this point; it parses the file, works out
-     * the differences and keeps the file aside until the change is confirmed.
-     */
-    async onFile(event: Event) {
-      const input = event.target as HTMLInputElement;
-      const file = input.files?.[0];
-      input.value = ''; // so the same file can be picked again
-      if (!file || !this.tree) return;
-
-      this.uploading = true;
-      this.progress = 0;
-      this.preview = null;
-
-      try {
-        this.preview = await dav.previewImport(this.tree.id, file, (percent) => (this.progress = percent));
-      } catch (e: any) {
-        console.error(e);
-        showError(e?.response?.data?.message || t('memories', 'The file could not be read as a GEDCOM export'));
-      } finally {
-        this.uploading = false;
-      }
-    },
-
-    async apply() {
-      if (!this.preview) return;
-
-      this.applying = true;
-      try {
-        await dav.applyImport(this.preview.import_id);
-        showSuccess(t('memories', 'The family tree was updated'));
-        this.preview = null;
-        await this.loadHistory();
-        this.$emit('changed');
-      } catch (e: any) {
-        console.error(e);
-        showError(e?.response?.data?.message || t('memories', 'The update could not be applied'));
-      } finally {
-        this.applying = false;
-      }
-    },
-
-    async cancel() {
-      if (!this.preview) return;
-
-      try {
-        await dav.cancelImport(this.preview.import_id);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        this.preview = null;
-      }
-    },
-
-    async confirmDelete() {
-      if (!this.tree) return;
-
-      const confirmed = await utils.confirmDestructive({
-        title: t('memories', 'Delete the family tree "{name}"?', { name: this.tree.name }),
-        message: t(
-          'memories',
-          'This removes all its people and the photo assignments made for them. The photos themselves are not touched. This cannot be undone.',
-        ),
-        confirm: t('memories', 'Delete'),
-        cancel: t('memories', 'Cancel'),
-      });
-
-      if (!confirmed) return;
-
-      try {
-        await dav.deleteTree(this.tree.id);
-        this.$emit('changed');
-      } catch (e) {
-        console.error(e);
-        showError(t('memories', 'Could not delete the tree'));
-      }
-    },
-
-    fieldLabels(fields: string[]): string {
-      const labels: Record<string, string> = {
-        given_name: t('memories', 'first name'),
-        surname: t('memories', 'surname'),
-        sex: t('memories', 'sex'),
-        birth_date: t('memories', 'date of birth'),
-        birth_place: t('memories', 'place of birth'),
-        death_date: t('memories', 'date of death'),
-        death_place: t('memories', 'place of death'),
-      };
-
-      return fields.map((field) => labels[field] ?? field).join(', ');
-    },
-  },
 });
+
+const props = withDefaults(
+  defineProps<{
+    tree?: ITree | null;
+    archives?: IArchive[];
+  }>(),
+  {
+    tree: null,
+    archives: () => [],
+  },
+);
+
+const emit = defineEmits<{
+  /** A tree was created, imported into or deleted */
+  changed: [];
+}>();
+
+const file = useTemplateRef<HTMLInputElement>('file');
+
+const newArchive = ref<IArchive | null>(null);
+const newName = ref('');
+const creating = ref(false);
+
+const uploading = ref(false);
+const progress = ref(0);
+const preview = ref<IImportPreview | null>(null);
+const applying = ref(false);
+
+const imports = ref<IGenealogyImport[]>([]);
+
+const writableArchives = computed((): IArchive[] => {
+  return props.archives.filter((archive) => archive.writable);
+});
+
+const lastImport = computed((): IGenealogyImport | null => {
+  return imports.value[0] ?? props.tree?.last_import ?? null;
+});
+
+watch(
+  () => props.tree?.id,
+  () => {
+    preview.value = null;
+    loadHistory();
+  },
+);
+
+watch(newArchive, (archive: IArchive | null) => {
+  // Offer the archive name as the tree name, but let it be edited
+  if (archive && !newName.value) newName.value = archive.name;
+});
+
+onMounted(() => {
+  loadHistory();
+});
+
+function formatDate(seconds: number): string {
+  return getLongDateStr(new Date(seconds * 1000), false, true);
+}
+
+async function loadHistory() {
+  if (!props.tree) {
+    imports.value = [];
+    return;
+  }
+
+  try {
+    imports.value = await dav.getImports(props.tree.id);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function create() {
+  if (!newArchive.value) return;
+
+  creating.value = true;
+  try {
+    await dav.createTree(newName.value || newArchive.value.name, newArchive.value.folder_id);
+    newName.value = '';
+    newArchive.value = null;
+    emit('changed');
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not create the tree'));
+  } finally {
+    creating.value = false;
+  }
+}
+
+function chooseFile() {
+  file.value?.click();
+}
+
+/**
+ * Upload the file and show what it would change.
+ *
+ * The server writes nothing at this point; it parses the file, works out
+ * the differences and keeps the file aside until the change is confirmed.
+ */
+async function onFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const selected = input.files?.[0];
+  input.value = ''; // so the same file can be picked again
+  if (!selected || !props.tree) return;
+
+  uploading.value = true;
+  progress.value = 0;
+  preview.value = null;
+
+  try {
+    preview.value = await dav.previewImport(props.tree.id, selected, (percent) => (progress.value = percent));
+  } catch (e: any) {
+    console.error(e);
+    showError(e?.response?.data?.message || t('memories', 'The file could not be read as a GEDCOM export'));
+  } finally {
+    uploading.value = false;
+  }
+}
+
+async function apply() {
+  if (!preview.value) return;
+
+  applying.value = true;
+  try {
+    await dav.applyImport(preview.value.import_id);
+    showSuccess(t('memories', 'The family tree was updated'));
+    preview.value = null;
+    await loadHistory();
+    emit('changed');
+  } catch (e: any) {
+    console.error(e);
+    showError(e?.response?.data?.message || t('memories', 'The update could not be applied'));
+  } finally {
+    applying.value = false;
+  }
+}
+
+async function cancel() {
+  if (!preview.value) return;
+
+  try {
+    await dav.cancelImport(preview.value.import_id);
+  } catch (e) {
+    console.error(e);
+  } finally {
+    preview.value = null;
+  }
+}
+
+async function confirmDelete() {
+  if (!props.tree) return;
+
+  const confirmed = await confirmDestructive({
+    title: t('memories', 'Delete the family tree "{name}"?', { name: props.tree.name }),
+    message: t(
+      'memories',
+      'This removes all its people and the photo assignments made for them. The photos themselves are not touched. This cannot be undone.',
+    ),
+    confirm: t('memories', 'Delete'),
+    cancel: t('memories', 'Cancel'),
+  });
+
+  if (!confirmed) return;
+
+  try {
+    await dav.deleteTree(props.tree.id);
+    emit('changed');
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not delete the tree'));
+  }
+}
+
+function fieldLabels(fields: string[]): string {
+  const labels: Record<string, string> = {
+    given_name: t('memories', 'first name'),
+    surname: t('memories', 'surname'),
+    sex: t('memories', 'sex'),
+    birth_date: t('memories', 'date of birth'),
+    birth_place: t('memories', 'place of birth'),
+    death_date: t('memories', 'date of death'),
+    death_place: t('memories', 'place of death'),
+  };
+
+  return fields.map((field) => labels[field] ?? field).join(', ');
+}
 </script>
 
 <style lang="scss" scoped>

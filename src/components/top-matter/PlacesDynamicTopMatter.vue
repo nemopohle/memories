@@ -1,65 +1,90 @@
 <template>
-  <div class="places-dtm">
+  <div class="places-dtm" v-if="isReady && isContent && places">
     <div class="place-btn" v-for="place of places" :key="place.cluster_id">
-      <NcButton class="place" :to="route(place)">{{ place.name }}</NcButton>
+      <NcButton class="place" :to="routeTo(place)">{{ place.name }}</NcButton>
     </div>
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { onMounted, computed, ref } from 'vue';
+import { useRoute } from 'vue-router';
 
 import axios from '@nextcloud/axios';
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
 
 import { API } from '@services/API';
+import { useRouteIs } from '@services/route-is';
+import { routes } from '@services/router';
+import { useRouteState } from '@services/route-state';
+import { isAbortError, useAbort } from '@services/utils/abort-vue';
+import * as utils from '@services/utils/common';
 
 import type { ICluster } from '@typings';
 
-export default defineComponent({
+defineOptions({
   name: 'PlacesDynamicTopMatter',
-
-  data: () => ({
-    places: [] as ICluster[],
-  }),
-
-  components: {
-    NcButton,
-  },
-
-  methods: {
-    async refresh(): Promise<boolean> {
-      // Clear subplaces
-      this.places = [];
-
-      // Skip if unidentified location view
-      if (this.routeIsPlacesUnassigned) return false;
-
-      // Get ID of place from URL
-      const placeId = Number(this.$route.params.name?.split('-')[0]) || -1;
-      const url = API.Q(API.PLACE_LIST(), { inside: placeId });
-
-      // Make API call to get subplaces
-      try {
-        this.places = (await axios.get<ICluster[]>(url)).data;
-      } catch (e) {
-        console.error(e);
-        return false;
-      }
-
-      return this.places.length > 0;
-    },
-
-    route(place: ICluster) {
-      return {
-        name: _m.routes.Places.name,
-        params: {
-          name: place.cluster_id + '-' + place.name,
-        },
-      };
-    },
-  },
 });
+
+const emit = defineEmits<{
+  load: [];
+}>();
+
+const route = useRoute();
+const routeIs = useRouteIs();
+
+const places = ref<ICluster[] | null>(null);
+const abort = useAbort();
+
+useRouteState({
+  state: { places },
+});
+
+const isAvailable = computed((): boolean => !routeIs.PlacesUnassigned);
+const isReady = computed((): boolean => !isAvailable.value || places.value !== null);
+const isContent = computed((): boolean => !!places.value?.length);
+
+const placeId = computed((): number => {
+  return Number(utils.routeParamToString(route.params.name).split('-')[0]) || -1;
+});
+
+async function refresh(): Promise<void> {
+  // Skip if unidentified location view
+  if (!isAvailable.value) return;
+
+  // Get ID of place from URL
+  const placeIdVal = placeId.value;
+  const url = API.Q(API.PLACE_LIST(), { inside: placeIdVal });
+  const signal = abort.renew();
+
+  // Make API call to get subplaces
+  try {
+    const data = (await axios.get<ICluster[]>(url, { signal })).data;
+    signal.throwIfAborted();
+    places.value = data;
+    emit('load');
+  } catch (e) {
+    if (isAbortError(e)) return;
+    console.error(e);
+  } finally {
+    if (!signal.aborted) {
+      places.value ??= [];
+    }
+  }
+}
+
+function routeTo(place: ICluster) {
+  return {
+    name: routes.Places.name,
+    params: {
+      name: place.cluster_id + '-' + place.name,
+    },
+  };
+}
+
+onMounted(refresh);
+
+defineExpose({ isReady, isContent, refresh });
 </script>
 
 <style lang="scss" scoped>

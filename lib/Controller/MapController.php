@@ -23,18 +23,32 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Controller;
 
+use OCA\Memories\AppInfo\Application;
+use OCA\Memories\Db\TimelineQuery;
 use OCA\Memories\Exceptions;
+use OCA\Memories\Settings\SystemConfig;
 use OCA\Memories\Util;
+use OCP\AppFramework\ApiController;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\IRequest;
 
-final class MapController extends GenericApiController
+final class MapController extends ApiController
 {
+    public function __construct(
+        IRequest $request,
+        protected TimelineQuery $tq,
+        protected Util $util,
+        protected SystemConfig $systemConfig,
+    ) {
+        parent::__construct(Application::APPNAME, $request);
+    }
+
     #[NoAdminRequired]
     public function clusters(string $bounds, string $zoom): Http\Response
     {
-        return Util::guardEx(function () use ($bounds, $zoom) {
+        return $this->util->guardEx(function () use ($bounds, $zoom) {
             // Make sure we have bounds and zoom level
             // Zoom level is used to determine the grid length
             if (!$bounds || !$zoom || !is_numeric($zoom)) {
@@ -43,7 +57,7 @@ final class MapController extends GenericApiController
 
             // A tweakable parameter to determine the number of boxes in the map
             // Note: these parameters need to be changed in MapSplitMatter.vue as well
-            $clusterDensity = 1;
+            $clusterDensity = $this->systemConfig->getUserMapClusterDensity();
             $gridLen = 180.0 / (2.0 ** (float) $zoom * (float) $clusterDensity);
 
             $clusters = $this->tq->getMapClusters($gridLen, $bounds);
@@ -68,7 +82,7 @@ final class MapController extends GenericApiController
     #[NoAdminRequired]
     public function init(): Http\Response
     {
-        return Util::guardEx(function () {
+        return $this->util->guardEx(function () {
             return new JSONResponse([
                 'pos' => $this->tq->getMapInitialPosition(),
             ]);

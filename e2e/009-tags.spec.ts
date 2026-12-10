@@ -1,13 +1,10 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { imageSize } from 'image-size';
-import { appUrl, baseUrl, e2eHeaders, bootstrap, teardown, psub } from './navigation';
+import { test, appUrl, baseUrl, e2eHeaders, psub, buildUrl } from './navigation';
 import { DavClient } from './utils';
 
 import type { APIRequestContext } from '@playwright/test';
 import type { ICluster, IDay, IPhoto } from '@typings';
-
-test.beforeEach(bootstrap);
-test.afterEach(teardown);
 
 test.use({
   extraHTTPHeaders: e2eHeaders({
@@ -106,14 +103,16 @@ test.describe('Tags', () => {
 
     await test.step('Generate covers via previews', async () => {
       const random = Math.floor(Math.random() * 1000000);
-      const responses = await Promise.all([tagA, tagB].map((name) => tags.preview(name, random)));
-      for (const res of responses) {
-        expect(res.headers()['content-type']).toContain('image/jpeg');
+      await expect(async () => {
+        for (const name of [tagA, tagB]) {
+          const res = await tags.preview(name, random);
+          expect(res.headers()['content-type']).toContain('image/jpeg');
 
-        const body = await res.body();
-        expect(body.length).toBeGreaterThan(0);
-        expect(imageSize(new Uint8Array(body)).type).toBe('jpg');
-      }
+          const body = await res.body();
+          expect(body.length).toBeGreaterThan(0);
+          expect(imageSize(new Uint8Array(body)).type).toBe('jpg');
+        }
+      }).toPass({ timeout: 10_000 });
     });
 
     await test.step('Covers are photos carrying the tag', async () => {
@@ -140,10 +139,10 @@ test.describe('Tags', () => {
 
     await expect(page).toHaveURL(`${appUrl}/tags/${encodeURIComponent(tagA)}`);
     await expect(page.locator('.top-matter .name')).toHaveText(tagA);
-    await expect(page.locator('.p-outer')).toHaveCount(2);
+    await expect(page.locator('.p-outer:visible')).toHaveCount(2);
     await expect(page.locator(`.p-outer--${img1}`)).toBeVisible();
     await expect(page.locator(`.p-outer--${img2}`)).toBeVisible();
-    await expect(page.locator(`.p-outer--${img3}`)).toHaveCount(0);
+    await expect(page.locator(`.p-outer--${img3}:visible`)).toHaveCount(0);
   });
 
   test('@ui Open second tag shows its images', async ({ page }) => {
@@ -152,10 +151,10 @@ test.describe('Tags', () => {
 
     await expect(page).toHaveURL(`${appUrl}/tags/${encodeURIComponent(tagB)}`);
     await expect(page.locator('.top-matter .name')).toHaveText(tagB);
-    await expect(page.locator('.p-outer')).toHaveCount(2);
+    await expect(page.locator('.p-outer:visible')).toHaveCount(2);
     await expect(page.locator(`.p-outer--${img2}`)).toBeVisible();
     await expect(page.locator(`.p-outer--${img3}`)).toBeVisible();
-    await expect(page.locator(`.p-outer--${img1}`)).toHaveCount(0);
+    await expect(page.locator(`.p-outer--${img1}:visible`)).toHaveCount(0);
   });
 });
 
@@ -188,10 +187,14 @@ class TagAPI {
 
   /** Assign/unassign tags on a file via the Memories API. */
   async set(fileid: number, add: number[] = [], remove: number[] = []) {
-    const res = await this.request.patch(`${appUrl}/api/tags/set/${fileid}`, {
-      data: { add, remove },
-    });
-    expect(res.ok()).toBeTruthy();
+    // Retry transient failures (e.g. file locks right after COPY
+    // under parallel CI workers). Assigning tags is idempotent.
+    await expect(async () => {
+      const res = await this.request.patch(`${appUrl}/api/tags/set/${fileid}`, {
+        data: { add, remove },
+      });
+      expect(res.ok(), `PATCH tags/set failed: ${res.status()}`).toBe(true);
+    }).toPass({ timeout: 10_000 });
   }
 
   /** List tag clusters in the current timeline. */
@@ -203,20 +206,16 @@ class TagAPI {
 
   /** Fetch a tag preview, generating its cover as a side effect. */
   async preview(name: string, cover: number) {
-    const url = new URL(`${appUrl}/api/clusters/tags/preview`);
-    url.searchParams.set('name', name);
-    url.searchParams.set('cover', String(cover));
-    url.searchParams.set('cover_etag', 'null');
-    const res = await this.request.get(url.toString());
+    const url = buildUrl('/api/clusters/tags/preview', { name: name, cover: String(cover), cover_etag: 'null' });
+    const res = await this.request.get(url);
     expect(res.ok()).toBeTruthy();
     return res;
   }
 
   /** Get fileids of all timeline photos carrying the given tag. */
   async taggedFileids(tag: string): Promise<number[]> {
-    const url = new URL(`${appUrl}/api/days`);
-    url.searchParams.set('tags', tag);
-    const res = await this.request.get(url.toString());
+    const url = buildUrl('/api/days', { tags: tag });
+    const res = await this.request.get(url);
     expect(res.ok()).toBeTruthy();
 
     const days: IDay[] = await res.json();

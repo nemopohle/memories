@@ -1,4 +1,4 @@
-import { initstate } from '@services/utils';
+import initstate from '@services/init-state';
 import type { IDay } from '@typings';
 
 const { singleItem } = initstate;
@@ -21,5 +21,5 @@ export async function getSingleItemData(): Promise<IDay[]> {
   ];
 
   // Return copy to prevent circular reference
-  return JSON.parse(JSON.stringify(days));
+  return structuredClone(days);
 }

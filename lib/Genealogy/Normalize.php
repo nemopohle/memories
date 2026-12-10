@@ -248,10 +248,10 @@ final class Normalize
         // Divide by the smaller set, so that extra tokens on one side lower
         // the score only mildly: "Karl" against "Karl Friedrich" is 1.0 here
         // and is then damped by the length penalty below.
-        $base = $matched / min(\count($a), \count($b));
+        $base = $matched / (float) min(\count($a), \count($b));
 
         $extra = abs(\count($a) - \count($b));
-        $penalty = min(0.15, 0.075 * $extra);
+        $penalty = min(0.15, 0.075 * (float) $extra);
 
         return max(0.0, min(1.0, $base - $penalty));
     }

@@ -1,9 +1,9 @@
-import { test, expect, type Locator } from '@playwright/test';
-import { appUrl, e2eHeaders, bootstrap, teardown } from './navigation';
+import { expect, type Locator } from '@playwright/test';
+import { test, appUrl, e2eHeaders, buildUrl, openViewer } from './navigation';
 import { DavClient } from './utils';
+import { snap } from './screenshots';
 
-test.beforeEach(bootstrap);
-test.afterEach(teardown);
+import type { IPhoto } from '@typings';
 
 test.use({
   extraHTTPHeaders: e2eHeaders({
@@ -28,7 +28,7 @@ test.describe('@ui Live photo', () => {
       await page.goto(appUrl);
       await page.waitForSelector(`.p-outer--${fileid}`);
 
-      pOuter = page.locator('.p-outer');
+      pOuter = page.locator('.p-outer:visible');
       await expect(pOuter).toHaveCount(1);
       await expect(page.locator(`.p-outer--${fileid}`)).toBeVisible();
 
@@ -66,14 +66,14 @@ test.describe('@ui Live photo', () => {
       await page.goto(appUrl);
       await page.waitForSelector(`.p-outer--${fileid}`);
 
-      await page.locator(`.p-outer--${fileid}`).click();
-      await page.waitForSelector('body.viewer-fully-opened');
+      await openViewer(page, fileid);
 
       playButton = page.getByLabel('Play Live Photo');
       await expect(playButton).toBeVisible();
 
       viewerLivePhoto = page.locator('.pswp .memories-livephoto');
       await expect(viewerLivePhoto).toBeVisible();
+      await snap(page, 'viewer-livephoto');
     });
 
     await test.step('Verify not playing initially', async () => {
@@ -91,5 +91,45 @@ test.describe('@ui Live photo', () => {
       await expect(viewerLivePhoto).not.toHaveClass(/playing/);
       await expect(playButton.locator('svg.pause')).not.toBeAttached();
     });
+  });
+});
+
+test.describe('@api Live photo', () => {
+  test('Missing liveid is rejected', async ({ request }) => {
+    const dav = new DavClient(request);
+    const fileid = await dav.fileid('/for-default/Nested 1/test_01.jpg');
+    expect((await request.get(`${appUrl}/api/video/livephoto/${fileid}`)).status()).toBe(400);
+  });
+
+  test('Photo without live video is rejected', async ({ request }) => {
+    const dav = new DavClient(request);
+    const fileid = await dav.fileid('/for-default/Nested 1/test_01.jpg');
+    const url = buildUrl(`/api/video/livephoto/${fileid}`, { liveid: 'sidecar' });
+    expect((await request.get(url)).status()).toBe(404);
+  });
+
+  test('Live photo JSON and blob', async ({ request }) => {
+    const daysRes = await request.get(`${appUrl}/api/days?nopreload=1`);
+    expect(daysRes.ok()).toBeTruthy();
+
+    const dayIds = ((await daysRes.json()) as { dayid: number }[]).map((d) => d.dayid);
+    const detailRes = await request.post(`${appUrl}/api/days`, { data: { dayIds } });
+    const photos: IPhoto[] = await detailRes.json();
+    const photo = photos.find((p) => p.liveid);
+    expect(photo).toBeDefined();
+
+    const liveFileid = photo!.fileid;
+    const liveid = photo!.liveid!;
+
+    const jsonUrl = buildUrl(`/api/video/livephoto/${liveFileid}`, { liveid: liveid, format: 'json' });
+    const jsonRes = await request.get(jsonUrl);
+    expect(jsonRes.ok()).toBeTruthy();
+    expect(typeof (await jsonRes.json()).fileid).toBe('number');
+
+    const blobUrl = buildUrl(`/api/video/livephoto/${liveFileid}`, { liveid: liveid });
+    const blobRes = await request.get(blobUrl);
+    expect(blobRes.ok()).toBeTruthy();
+    expect(blobRes.headers()['content-type']).toContain('video/');
+    expect((await blobRes.body()).length).toBeGreaterThan(0);
   });
 });

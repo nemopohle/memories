@@ -1,54 +1,49 @@
 <template>
-  <div class="head-row no-user-select" :class="{ selected: item.selected }" :style="{ height: `${item.size}px` }">
-    <div class="super" v-if="item.super !== undefined">
-      {{ item.super }}
-    </div>
+  <div
+    class="head-row no-user-select"
+    :class="{
+      selected: item.state.selected,
+      [`head-row--${item.dayId}`]: true,
+    }"
+    :style="{ height: `${item.size}px` }"
+  >
+    <div class="super" v-if="item.super" v-fast-text="item.super"></div>
     <div class="main" @click="click">
       <CheckCircle v-once :size="20" class="select" />
-      <span class="name"> {{ name }} </span>
+      <span class="name" v-fast-text="name"></span>
     </div>
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed } from 'vue';
 
-import * as utils from '@services/utils';
-
-import type { IHeadRow } from '@typings';
+import { vFastText } from '@directives/vFastText';
+import * as utils from '@services/utils/common';
 
 import CheckCircle from 'vue-material-design-icons/CheckCircle.vue';
 
-export default defineComponent({
+import type { IHeadRow } from '@typings';
+
+defineOptions({
   name: 'RowHead',
-
-  components: {
-    CheckCircle,
-  },
-
-  props: {
-    item: {
-      type: Object as PropType<IHeadRow>,
-      required: true,
-    },
-  },
-
-  emits: {
-    click: (item: IHeadRow) => true,
-  },
-
-  computed: {
-    name() {
-      return utils.getHeadRowName(this.item);
-    },
-  },
-
-  methods: {
-    click() {
-      this.$emit('click', this.item);
-    },
-  },
 });
+
+const props = defineProps<{
+  item: IHeadRow;
+}>();
+
+const emit = defineEmits<{
+  click: [item: IHeadRow];
+}>();
+
+const name = computed(() => {
+  return utils.getHeadRowName(props.item);
+});
+
+function click() {
+  emit('click', props.item);
+}
 </script>
 
 <style lang="scss" scoped>
@@ -61,6 +56,7 @@ export default defineComponent({
   > div {
     position: relative;
     &.super {
+      contain: layout style;
       font-size: 1.4em;
       font-weight: bold;
       margin-bottom: 4px;

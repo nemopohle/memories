@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Controller;
 
+use OCA\Memories\AppInfo\Application;
+use OCA\Memories\Db\TimelineQuery;
 use OCA\Memories\Exceptions;
 use OCA\Memories\Service\Documents;
 use OCA\Memories\Util;
+use OCP\AppFramework\ApiController;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\IRequest;
 
 /**
  * API for the Documents view.
@@ -16,8 +20,17 @@ use OCP\AppFramework\Http\Attribute\NoAdminRequired;
  * Documents are plain Nextcloud files below a folder named "Dokumente"
  * inside one of the user's timeline paths; see Service\Documents.
  */
-final class DocumentsController extends GenericApiController
+final class DocumentsController extends ApiController
 {
+    public function __construct(
+        IRequest $request,
+        protected TimelineQuery $tq,
+        protected Documents $documents,
+        protected Util $util,
+    ) {
+        parent::__construct(Application::APPNAME, $request);
+    }
+
     /**
      * Get the document folder categories.
      *
@@ -27,8 +40,8 @@ final class DocumentsController extends GenericApiController
     #[NoAdminRequired]
     public function categories(): Http\Response
     {
-        return Util::guardEx(function () {
-            $documents = $this->documents();
+        return $this->util->guardEx(function () {
+            $documents = $this->documents;
 
             return new Http\JSONResponse([
                 'folder' => Documents::folderName(),
@@ -53,13 +66,13 @@ final class DocumentsController extends GenericApiController
         int $offset = 0,
         int $limit = Documents::PAGE_SIZE,
     ): Http\Response {
-        return Util::guardEx(function () use ($category, $src, $offset, $limit) {
+        return $this->util->guardEx(function () use ($category, $src, $offset, $limit) {
             // An empty category means "all documents"
             if ('' !== $category && !Documents::isValidCategory($category)) {
                 throw Exceptions::BadRequest('Invalid parameter category');
             }
 
-            $documents = $this->documents();
+            $documents = $this->documents;
             $page = $documents->getDocuments('' !== $category ? $category : null, $src, $offset, $limit);
 
             // Add the indexed dimensions, so the viewer can lay out the image
@@ -78,10 +91,5 @@ final class DocumentsController extends GenericApiController
 
             return new Http\JSONResponse($page, Http::STATUS_OK);
         });
-    }
-
-    private function documents(): Documents
-    {
-        return \OC::$server->get(Documents::class);
     }
 }

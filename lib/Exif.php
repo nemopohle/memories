@@ -10,6 +10,7 @@ use OCA\Memories\Settings\SystemConfig;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\NodeWrittenEvent;
 use OCP\Files\File;
+use Psr\Log\LoggerInterface;
 
 final class Exif
 {
@@ -18,75 +19,89 @@ final class Exif
     public const EXIF_KEY_ROTATION = 'Rotation';
     public const EXIF_KEY_ORIENTATION = 'Orientation';
 
-    private const FORBIDDEN_EDIT_MIMES = ['image/bmp', 'image/x-dcraw', 'video/MP2T']; // also update const.ts
+    public const PANO_NONE = 0; // no
+    public const PANO_WIDE = 1; // maybe
+    public const PANO_SPHERE = 2; // confirmed
+
+    /** @var list<string> */
+    private const FORBIDDEN_EDIT_MIMES = ['image/bmp', 'video/MP2T']; // also update const.ts
     private const EXIFTOOL_TIMEOUT = 30000;
+
     // struct=2 returns XMP structures both flattened and structured. The
     // structured form is needed to keep face region names attached to their own
     // rectangle; the flattened form is kept so every other tag is unchanged.
+    /** @var list<string> */
     private const EXIFTOOL_ARGS = ['-api', 'QuickTimeUTC=1', '-api', 'LargeFileSupport=1', '-api', 'struct=2', '-n', '-json'];
+    private const INVALID_PATH_PATTERN = '/[\r\n\x00]/';
 
     /** Opened instance of exiftool when running in command mode */
-    /** @var null|resource */
-    private static $staticProc;
+    /** @var ?resource */
+    private $staticProc;
 
-    /** @var null|resource[] */
-    private static $staticPipes;
+    /** @var ?resource[] */
+    private $staticPipes;
 
-    /** Disable uisage of static process */
-    private static bool $noStaticProc = false;
+    /** Disable usage of static process */
+    private bool $noProc = false;
 
-    public static function closeStaticExiftoolProc(): void
+    public function __construct(
+        private BinExt $binExt,
+        private SystemConfig $systemConfig,
+        private IEventDispatcher $eventDispatcher,
+        private LoggerInterface $logger,
+    ) {}
+
+    public function closeStaticExiftoolProc(): void
     {
         try {
             // Close I/O pipes
-            if (self::$staticPipes) {
-                fclose(self::$staticPipes[0]);
-                fclose(self::$staticPipes[1]);
-                fclose(self::$staticPipes[2]);
-                self::$staticPipes = null;
+            if ($pipes = $this->staticPipes) {
+                $this->staticPipes = null;
+                foreach ($pipes as $pipe) {
+                    fclose($pipe);
+                }
             }
 
             // Close process
-            if (self::$staticProc) {
-                proc_terminate(self::$staticProc);
-                proc_close(self::$staticProc);
-                self::$staticProc = null;
+            if ($this->staticProc) {
+                proc_terminate($this->staticProc);
+                proc_close($this->staticProc);
+                $this->staticProc = null;
             }
         } catch (\Exception $ex) {
         }
     }
 
-    public static function restartStaticExiftoolProc(): void
+    public function restartStaticExiftoolProc(): void
     {
-        self::closeStaticExiftoolProc();
-        self::ensureStaticExiftoolProc();
+        $this->closeStaticExiftoolProc();
+        $this->ensureStaticExiftoolProc();
     }
 
-    public static function ensureStaticExiftoolProc(): void
+    public function ensureStaticExiftoolProc(): void
     {
-        if (self::$noStaticProc) {
+        if ($this->noProc) {
             return;
         }
 
-        if (!self::$staticProc) {
-            self::initializeStaticExiftoolProc();
+        if (!$this->staticProc) {
+            $this->initializeStaticExiftoolProc();
             usleep(500000); // wait if error
 
-            /** @psalm-suppress NullArgument */
-            if (!proc_get_status(self::$staticProc)['running']) {
-                error_log('WARN: Failed to create stay_open exiftool process');
-                self::$noStaticProc = true;
-                self::$staticProc = null;
-                self::$staticPipes = null;
+            if (!$this->staticProc || !proc_get_status($this->staticProc)['running']) {
+                $this->logger->warning('Failed to create stay_open exiftool process', ['app' => Application::APPNAME]);
+                $this->noProc = true;
+                $this->staticProc = null;
+                $this->staticPipes = null;
             }
 
             return;
         }
 
-        if (!proc_get_status(self::$staticProc)['running']) {
-            self::$staticProc = null;
-            self::$staticPipes = null;
-            self::ensureStaticExiftoolProc();
+        if (!proc_get_status($this->staticProc)['running']) {
+            $this->staticProc = null;
+            $this->staticPipes = null;
+            $this->ensureStaticExiftoolProc();
         }
     }
 
@@ -95,7 +110,7 @@ final class Exif
      *
      * @return array<string, mixed>
      */
-    public static function getExifFromFile(File $file): array
+    public function getExifFromFile(File $file): array
     {
         try {
             $path = $file->getStorage()->getLocalFile($file->getInternalPath());
@@ -104,37 +119,18 @@ final class Exif
             throw new \Exception("Failed to get local file: {$ex->getMessage()}");
         }
 
-        // Check if path is valid
+        // Check if path is found
         if (!\is_string($path)) {
             throw new \Exception('Failed to get local file path');
         }
 
-        // Check if file is readable
-        if (!is_readable($path)) {
-            throw new \Exception("File is not readable: {$path}");
-        }
-
-        $exif = self::getExifFromLocalPath($path);
+        $exif = $this->getExifFromLocalPath($path);
 
         // We need to remove blacklisted fields to prevent leaking info
         unset($exif['SourceFile'], $exif['FileName'], $exif['ExifToolVersion'], $exif['Directory'], $exif['FileSize'], $exif['FileModifyDate'], $exif['FileAccessDate'], $exif['FileInodeChangeDate'], $exif['FilePermissions'], $exif['ThumbnailImage']);
 
         // Ignore zero dates
-        $dateFields = [
-            'DateTimeOriginal',
-            'SubSecDateTimeOriginal',
-            'CreateDate',
-            'ModifyDate',
-            'TrackCreateDate',
-            'TrackModifyDate',
-            'MediaCreateDate',
-            'MediaModifyDate',
-        ];
-        foreach ($dateFields as $field) {
-            if (\array_key_exists($field, $exif) && \is_string($exif[$field]) && str_starts_with($exif[$field], '0000:00:00')) {
-                unset($exif[$field]);
-            }
-        }
+        $this->sanitizeDates($exif);
 
         return $exif;
     }
@@ -144,15 +140,17 @@ final class Exif
      *
      * @return array<string, mixed>
      */
-    public static function getExifFromLocalPath(string $path): array
+    public function getExifFromLocalPath(string $path): array
     {
-        if (null !== self::$staticProc) {
-            self::ensureStaticExiftoolProc();
+        $this->assertValidLocalFile($path);
 
-            return self::getExifFromLocalPathWithStaticProc($path);
+        if (null !== $this->staticProc) {
+            $this->ensureStaticExiftoolProc();
+
+            return $this->getExifFromLocalPathWithStaticProc($path);
         }
 
-        return self::getExifFromLocalPathWithSeparateProc($path);
+        return $this->getExifFromLocalPathWithSeparateProc($path);
     }
 
     /**
@@ -160,20 +158,34 @@ final class Exif
      *
      * @param array<string, mixed> $exif
      */
-    public static function parseExifDate(array $exif): \DateTime
+    public function parseExifDate(array $exif): \DateTime
     {
-        // Get date from exif
-        $exifDate = $exif['DateTimeOriginal'] ?? $exif['CreateDate'] ?? null;
+        // Ignore zero dates
+        $this->sanitizeDates($exif);
 
-        // For videos, prefer CreateDate for timezone (QuickTimeUTC=1)
+        // Get date from exif
+        $exifDate = $exif['SubSecDateTimeOriginal']
+            ?? $exif['DateTimeOriginal']
+            ?? $exif['SubSecCreateDate']
+            ?? $exif['CreateDate']
+            ?? null;
+
+        // For videos, prefer ContentCreateDate for timezone (QuickTimeUTC=1)
         if (preg_match('/^video\/\w+/', (string) ($exif['MIMEType'] ?? null))) {
-            $exifDate = $exif['CreateDate'] ?? $exifDate;
+            $exifDate = $exif['ContentCreateDate']
+                ?? $exif['CreationDate']
+                ?? $exif['CreateDate']
+                ?? $exifDate;
         }
 
         // Check if we have a date
         if (null === $exifDate || empty($exifDate) || !\is_string($exifDate)) {
             throw new \Exception('No date found in exif');
         }
+
+        // Strip trailing DST/STD from exiftool H264 dates
+        // https://github.com/pulsejet/memories/issues/1710
+        $exifDate = preg_replace('/\s+(?:DST|STD)$/', '', $exifDate) ?? $exifDate;
 
         // Get timezone from exif
         try {
@@ -195,15 +207,15 @@ final class Exif
         // https://github.com/pulsejet/memories/issues/485
 
         $formats = [
-            'Y:m:d H:i', // 2023:03:05 18:58
-            'Y:m:d H:iO', // 2023:03:05 18:58+05:00
-            'Y:m:d H:i:s', // 2023:03:05 18:58:17
-            'Y:m:d H:i:sO', // 2023:03:05 10:58:17+05:00
-            'Y:m:d H:i:s.u', // 2023:03:05 10:58:17.000
             'Y:m:d H:i:s.uO', // 2023:03:05 10:58:17.000Z
+            'Y:m:d H:i:s.u', // 2023:03:05 10:58:17.000
+            'Y:m:d H:i:sO', // 2023:03:05 10:58:17+05:00
+            'Y:m:d H:i:s', // 2023:03:05 18:58:17
+            'Y:m:d H:iO', // 2023:03:05 18:58+05:00
+            'Y:m:d H:i', // 2023:03:05 18:58
         ];
 
-        /** @var \DateTime $dt */
+        /** @var ?\DateTime $parsedDate */
         $parsedDate = null;
 
         foreach ($formats as $format) {
@@ -245,10 +257,10 @@ final class Exif
      *
      * @param array<string, mixed> $exif
      */
-    public static function getDateTaken(File $file, array $exif): \DateTime
+    public function getDateTaken(File $file, array $exif): \DateTime
     {
         try {
-            return self::parseExifDate($exif);
+            return $this->parseExifDate($exif);
         } catch (\Exception) {
         } catch (\ValueError) {
         }
@@ -257,7 +269,7 @@ final class Exif
         $dt = new \DateTime('@'.$file->getMtime());
 
         // Set timezone to system timezone
-        $tz = SystemConfig::get('default_timezone') ?: getenv('TZ') ?: date_default_timezone_get();
+        $tz = $this->systemConfig->get('default_timezone') ?: getenv('TZ') ?: date_default_timezone_get();
 
         try {
             $dt->setTimezone(new \DateTimeZone($tz));
@@ -269,9 +281,9 @@ final class Exif
     }
 
     /**
-     * Convert time to local date in UTC.
+     * Strip timezone, reinterpreting wall-clock time as UTC.
      */
-    public static function forgetTimezone(\DateTime $date): \DateTime
+    public function forgetTimezone(\DateTime $date): \DateTime
     {
         return new \DateTime($date->format('Y-m-d H:i:s'), new \DateTimeZone('UTC'));
     }
@@ -285,10 +297,15 @@ final class Exif
      *
      * @psalm-return list{int, int}
      */
-    public static function getDimensions(array $exif): array
+    public function getDimensions(array $exif): array
     {
         $width = $exif[self::EXIF_KEY_IMAGE_WIDTH] ?? 0;
         $height = $exif[self::EXIF_KEY_IMAGE_HEIGHT] ?? 0;
+
+        // Sanity check the dimensions before using them
+        if ($width <= 0 || $height <= 0 || $width > 100000 || $height > 100000) {
+            return [0, 0];
+        }
 
         // Check if image is rotated and we need to swap width and height
         $rotation = $exif[self::EXIF_KEY_ROTATION] ?? 0;
@@ -297,22 +314,26 @@ final class Exif
             return [$height, $width];
         }
 
-        if ($width <= 0 || $height <= 0 || $width > 100000 || $height > 100000) {
-            return [0, 0];
-        }
-
         return [$width, $height];
     }
 
     /**
-     * Get the Approximate Unique ID (AUID) from parameters.
+     * Classify a photo as panorama from EXIF and dimensions.
      *
-     * @param int $epoch the date taken as a unix timestamp (seconds)
-     * @param int $size  the file size in bytes
+     * @param array<string, mixed> $exif
      */
-    public static function getAUID(int $epoch, int $size): string
+    public function getPanoType(array $exif, int $w, int $h): int
     {
-        return md5($epoch.$size);
+        $projection = strtolower(trim((string) ($exif['ProjectionType'] ?? '')));
+        if (\in_array($projection, ['equirectangular', 'cylindrical'], true) || !empty($exif['UsePanoramaViewer'])) {
+            return self::PANO_SPHERE;
+        }
+
+        if ($h > 0 && $w >= 2 * $h) {
+            return self::PANO_WIDE;
+        }
+
+        return self::PANO_NONE;
     }
 
     /**
@@ -322,7 +343,7 @@ final class Exif
      * @param mixed  $imageUniqueID EXIF field
      * @param int    $size          the file size in bytes (fallback)
      */
-    public static function getBUID(string $basename, mixed $imageUniqueID, int $size): string
+    public function getBUID(string $basename, mixed $imageUniqueID, int $size): string
     {
         $sfx = "size={$size}";
         if (null !== $imageUniqueID && \strlen((string) $imageUniqueID) >= 4) {
@@ -335,7 +356,7 @@ final class Exif
     /**
      * Get the list of MIME Types that are allowed to be edited.
      */
-    public static function allowedEditMimetypes(): array
+    public function allowedEditMimetypes(): array
     {
         return array_diff(array_merge(Application::IMAGE_MIMES, Application::VIDEO_MIMES), self::FORBIDDEN_EDIT_MIMES);
     }
@@ -348,34 +369,45 @@ final class Exif
      *
      * @throws \Exception on failure
      */
-    public static function setExif(string $path, array $data): void
+    public function setExif(string $path, array $data): void
     {
+        $this->assertValidLocalFile($path);
+
         $data['SourceFile'] = $path;
-        $raw = json_encode([$data], JSON_UNESCAPED_UNICODE);
-        $cmd = array_merge(self::getExiftool(), [
+        $cmd = array_merge($this->getExiftool(), [
             '-overwrite_original_in_place', '-n',
-            '-api', 'LargeFileSupport=1',
-            '-json=-', $path,
+            '-api', 'LargeFileSupport=1', '-json=-',
         ]);
 
+        if ($this->injectQuickTimeGps($data)) {
+            // The legacy 3GP LocationInformation (loci) tag takes precedence over
+            // GPSCoordinates when reading, so delete it in the same call.
+            // https://github.com/pulsejet/memories/issues/1757
+            $cmd[] = '-LocationInformation=';
+        }
+
+        // Operate directly on the local file.
+        $cmd[] = $path;
+
         try {
-            $output = Util::execSafe2($cmd, self::EXIFTOOL_TIMEOUT, $raw, true, true);
-            $stdout = $output[0];
-            $stderr = $output[1];
+            $raw = json_encode([$data], JSON_UNESCAPED_UNICODE);
+            $output = Util::execSafe2($cmd, self::EXIFTOOL_TIMEOUT, $raw, [1, 2]);
+            $stdout = $output[1];
+            $stderr = $output[2];
         } catch (\Exception $ex) {
-            error_log("Timeout reading from exiftool: [{$path}]");
+            $this->logger->error("Timeout reading from exiftool: [{$path}]", ['app' => Application::APPNAME]);
 
             throw $ex;
         }
 
         if (null !== $stderr && str_contains($stderr, 'Error')) {
-            error_log("Exiftool error: {$stderr}");
+            $this->logger->error("Exiftool error: {$stderr}", ['app' => Application::APPNAME]);
 
             throw new \Exception('Could not set exif data: '.$stderr);
         }
         if (null === $stdout || str_contains($stdout, 'Error')) {
-            $stdout = $stdout ?? $stderr ?? 'Error: Unknown cmd fail';
-            error_log("Exiftool error: {$stdout}");
+            $stdout ??= $stderr ?? 'Error: Unknown cmd fail';
+            $this->logger->error("Exiftool error: {$stdout}", ['app' => Application::APPNAME]);
 
             throw new \Exception('Could not set exif data: '.$stdout);
         }
@@ -386,7 +418,7 @@ final class Exif
      *
      * @param array<string, mixed> $data exif data
      */
-    public static function setFileExif(File $file, array $data): void
+    public function setFileExif(File $file, array $data): void
     {
         // Get path to local file so we can skip reading
         $path = $file->getStorage()->getLocalFile($file->getInternalPath());
@@ -395,7 +427,7 @@ final class Exif
         }
 
         // Set exif data
-        self::setExif($path, $data);
+        $this->setExif($path, $data);
 
         // Update remote file if not local
         if (!$file->getStorage()->isLocal()) {
@@ -404,8 +436,7 @@ final class Exif
 
         // Dispatch NodeWrittenEvent to trigger processing by other apps
         try {
-            $eventDispatcher = \OCP\Server::get(IEventDispatcher::class);
-            $eventDispatcher->dispatchTyped(new NodeWrittenEvent($file));
+            $this->eventDispatcher->dispatchTyped(new NodeWrittenEvent($file));
         } catch (\Exception) {
             // Not our problem
         }
@@ -414,61 +445,97 @@ final class Exif
         $file->touch();
     }
 
-    public static function getBinaryExifProp(string $path, string $prop): string
+    /**
+     * Strip live photo identifiers from an image blob.
+     *
+     * @param string $blob image data
+     *
+     * @return string cleaned image data
+     */
+    public function stripLivePhotoTags(string $blob): string
     {
-        $cmd = array_merge(self::getExiftool(), [$prop, '-n', '-b', $path]);
+        $cmd = array_merge($this->getExiftool(), [
+            '-ContentIdentifier=',
+            '-MediaGroupUUID=',
+            '-MotionPhotoVideo=',
+            '-EmbeddedVideoType=',
+            '-EmbeddedVideoFile=',
+            '-MicroVideo=',
+            '-MicroVideoOffset=',
+            '-MicroVideoVersion=',
+            '-MicroVideoPresentationTimestampUs=',
+            '-MotionPhoto=',
+            '-MotionPhotoVersion=',
+            '-MotionPhotoPresentationTimestampUs=',
+            '-o', '-',
+            '-',
+        ]);
+
+        return Util::execSafe($cmd, self::EXIFTOOL_TIMEOUT, $blob)
+            ?: throw new \Exception('Failed to strip live photo tags');
+    }
+
+    public function getBinaryExifProp(string $path, string $prop): string
+    {
+        $this->assertValidLocalFile($path);
+
+        $cmd = array_merge($this->getExiftool(), [$prop, '-n', '-b', $path]);
 
         try {
             return Util::execSafe($cmd, self::EXIFTOOL_TIMEOUT) ?? '';
         } catch (\Exception $ex) {
-            error_log("Timeout reading from exiftool: [{$path}]");
+            $this->logger->error("Timeout reading from exiftool: [{$path}]", ['app' => Application::APPNAME]);
 
             throw $ex;
         }
     }
 
-    public static function getExifWithDuplicates(string $path): array
+    /** @return list<string> */
+    private function getExiftool(): array
     {
-        return self::getExifFromLocalPathWithSeparateProc($path, ['-U', '-G4']);
-    }
-
-    private static function getExiftool(): array
-    {
-        return BinExt::getExiftool();
+        return $this->binExt->getExiftool();
     }
 
     /**
      * Initialize static exiftool process for local reads.
      */
-    private static function initializeStaticExiftoolProc(): void
+    private function initializeStaticExiftoolProc(): void
     {
-        self::closeStaticExiftoolProc();
-        self::$staticPipes = [];
-        self::$staticProc = proc_open(array_merge(self::getExiftool(), ['-stay_open', 'true', '-@', '-']), [
+        $this->closeStaticExiftoolProc();
+        $this->staticPipes = [];
+        $proc = proc_open(array_merge($this->getExiftool(), ['-stay_open', 'true', '-@', '-']), [
             0 => ['pipe', 'r'],
             1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ], self::$staticPipes);
-        stream_set_blocking(self::$staticPipes[1], false);
+            2 => ['null'], // undrained pipe would block exiftool
+        ], $this->staticPipes);
+
+        if (!\is_resource($proc)) {
+            $this->staticPipes = null;
+
+            return;
+        }
+
+        $this->staticProc = $proc;
+        stream_set_blocking($this->staticPipes[1], false);
     }
 
-    private static function getExifFromLocalPathWithStaticProc(string $path): array
+    private function getExifFromLocalPathWithStaticProc(string $path): array
     {
         // This function should not be called if there is no static process
-        if (!self::$staticPipes) {
+        if (!$this->staticPipes) {
             throw new \Error('[BUG] No static pipes found');
         }
 
         // Create arguments for exiftool
         $args = implode("\n", self::EXIFTOOL_ARGS);
-        fwrite(self::$staticPipes[0], "{$path}\n{$args}\n-execute\n");
-        fflush(self::$staticPipes[0]);
+        fwrite($this->staticPipes[0], "{$path}\n{$args}\n-execute\n");
+        fflush($this->staticPipes[0]);
 
         // The output of exiftool's stay_open process ends with this token
         $readyToken = "\n{ready}\n";
 
         try {
-            $buf = Util::readOrTimeout(self::$staticPipes[1], self::EXIFTOOL_TIMEOUT, $readyToken);
+            $buf = Util::readOrTimeout($this->staticPipes[1], self::EXIFTOOL_TIMEOUT, $readyToken);
 
             // The output buffer should always contain the ready token
             // (this is the point of readOrTimeout)
@@ -480,42 +547,119 @@ final class Exif
             // Slice everything before the ready token
             $buf = substr($buf, 0, $tokPos);
 
-            return self::processStdout($buf);
+            return $this->processStdout($buf);
         } catch (\Exception) {
-            error_log("ERROR: Exiftool may have crashed, restarting process [{$path}]");
-            self::restartStaticExiftoolProc();
+            $this->logger->error("Exiftool may have crashed, restarting process [{$path}]", ['app' => Application::APPNAME]);
+            $this->restartStaticExiftoolProc();
 
             throw new \Exception('Nothing to read from Exiftool');
         }
     }
 
-    private static function getExifFromLocalPathWithSeparateProc(string $path, array $extraArgs = []): array
+    /**
+     * @param string       $path      the local file path to read EXIF data from
+     * @param list<string> $extraArgs additional arguments to pass to exiftool
+     */
+    private function getExifFromLocalPathWithSeparateProc(string $path, array $extraArgs = []): array
     {
-        $cmd = array_merge(self::getExiftool(), self::EXIFTOOL_ARGS, $extraArgs, [$path]);
+        $cmd = array_merge($this->getExiftool(), self::EXIFTOOL_ARGS, $extraArgs, [$path]);
 
         try {
             $stdout = Util::execSafe($cmd, self::EXIFTOOL_TIMEOUT) ?? '';
         } catch (\Exception $ex) {
-            error_log("Timeout reading from exiftool: [{$path}]");
+            $this->logger->error("Timeout reading from exiftool: [{$path}]", ['app' => Application::APPNAME]);
 
             throw $ex;
         }
 
-        return self::processStdout($stdout);
+        return $this->processStdout($stdout);
     }
 
     /** Get json array from stdout of exiftool */
-    private static function processStdout(string $stdout): array
+    private function processStdout(string $stdout): array
     {
         $json = json_decode($stdout, true);
         if (!$json) {
             throw new \Exception('Failed to parse exiftool output as JSON');
         }
 
-        if (!\is_array($json) || !\count($json)) {
+        if (!\is_array($json)) {
             throw new \Exception('Exiftool output is not an array with at least one element');
         }
 
-        return $json[0];
+        $exif = $json[0];
+        if (empty($exif['Make'] ?? null) && !empty($exif['UserData_mak'] ?? null)) {
+            $exif['Make'] = $exif['UserData_mak'];
+        }
+        if (empty($exif['Model'] ?? null) && !empty($exif['UserData_mod'] ?? null)) {
+            $exif['Model'] = $exif['UserData_mod'];
+        }
+
+        return $exif;
+    }
+
+    private function sanitizeDates(array &$exif): void
+    {
+        $dateFields = [
+            'DateTimeOriginal',
+            'SubSecDateTimeOriginal',
+            'ContentCreateDate',
+            'CreateDate',
+            'ModifyDate',
+            'TrackCreateDate',
+            'TrackModifyDate',
+            'MediaCreateDate',
+            'MediaModifyDate',
+        ];
+        foreach ($dateFields as $field) {
+            if (!\array_key_exists($field, $exif)) {
+                continue;
+            }
+            if (!\is_string($exif[$field]) || str_starts_with($exif[$field], '0000:00:00')) {
+                unset($exif[$field]);
+            }
+        }
+    }
+
+    private function assertValidLocalFile(string $path): void
+    {
+        if (preg_match(self::INVALID_PATH_PATTERN, $path)) {
+            throw new \Exception('Invalid file path');
+        }
+        if (!is_file($path) || !is_readable($path)) {
+            throw new \Exception("File is not readable: {$path}");
+        }
+    }
+
+    /**
+     * Mirror GPS coordinates to QuickTime locations for video files.
+     *
+     * Bare GPSLatitude/GPSLongitude writes go to XMP for MP4/MOV, which is
+     * ignored by the Composite GPS tags in favor of QuickTime:GPSCoordinates.
+     * Inject ISO6709 GPSCoordinates for all QuickTime locations so the edit
+     * is visible on re-read. Harmless for non-QuickTime files (ignored).
+     *
+     * @param array<string, mixed> $data exif data (modified in place)
+     *
+     * @return bool true if valid coordinates were found and injected
+     */
+    private function injectQuickTimeGps(array &$data): bool
+    {
+        $lat = filter_var($data['GPSLatitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        $lon = filter_var($data['GPSLongitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        if (false === $lat || false === $lon) {
+            return false;
+        }
+        if (abs($lat) > 90 || abs($lon) > 180) {
+            return false;
+        }
+
+        // ISO6709, e.g. +48.858844+002.294351/
+        $iso = \sprintf('%+.6f%+.6f/', $lat, $lon);
+        $data['Keys:GPSCoordinates'] = $iso;
+        $data['UserData:GPSCoordinates'] = $iso;
+        $data['ItemList:GPSCoordinates'] = $iso;
+
+        return true;
     }
 }

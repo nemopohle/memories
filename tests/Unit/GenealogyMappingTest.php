@@ -6,17 +6,18 @@ namespace OCA\Memories\Tests\Unit;
 
 use OCA\Memories\Genealogy\MappingMatcher;
 use OCA\Memories\Service\Genealogy;
-use PHPUnit\Framework\TestCase;
+use OCA\Memories\Tests\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 /**
  * Suggestions for connecting a genealogical person to a Memories person, and
  * the rule that decides which trees a user gets to see at all.
  *
  * @internal
- *
- * @covers \OCA\Memories\Genealogy\MappingMatcher
- * @covers \OCA\Memories\Service\Genealogy::filterByArchives
  */
+#[CoversClass(MappingMatcher::class)]
+#[CoversMethod(Genealogy::class, 'filterByArchives')]
 final class GenealogyMappingTest extends TestCase
 {
     // ------------------------------------------------------- suggestions

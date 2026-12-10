@@ -1,7 +1,16 @@
+// Leaf module: must not depend on anything at all (no imports).
+// utils/helpers imports from here while sitting inside an import
+// cycle with @native; any dependency added here risks a TDZ crash
+// at module evaluation time.
 const euc = encodeURIComponent;
 
 /** Access NativeX over localhost */
-export const BASE_URL = 'http://127.0.0.1';
+export const BASE_URL = ((): string => {
+  if (globalThis.location?.hostname === '127.0.0.1') {
+    return globalThis.location.origin;
+  }
+  return 'http://127.0.0.1';
+})();
 
 /** NativeX asynchronous API */
 export const NAPI = {
@@ -61,6 +70,48 @@ export const NAPI = {
   IMAGE_FULL: (auid: string) => `${BASE_URL}/image/full/${auid}`,
 
   /**
+   * Local video file API (range-aware, for <video>).
+   * @regex ^/video/full/\d+$
+   * @param fileId MediaStore file ID of the local video
+   * @returns {Blob} Original video bytes of the photo.
+   */
+  VIDEO_FULL: (fileId: number) => `${BASE_URL}/video/full/${fileId}`,
+
+  /**
+   * Put an image into the native image view below the WebView.
+   * POST raw image bytes (e.g. JPEG preview). Resolves only after
+   * the native image view has rendered the image.
+   * @regex ^/api/view/image$
+   * @param seq Monotonic upload counter for ordering (query)
+   * @param blob Image bytes
+   * @returns {void}
+   */
+  VIEW_IMAGE: (seq: number) => `${BASE_URL}/api/view/image?seq=${seq}`,
+
+  /**
+   * Put the on-device copy of an indexed photo into the native view.
+   * POST JSON {uri} with the MediaStore URI from the day response.
+   * Resolves only after the native view has rendered the image.
+   * Shares the upload sequence counter.
+   * @regex ^/api/view/image/local$
+   * @param seq Monotonic upload counter for ordering (query)
+   * @param uri MediaStore content URI of the photo
+   * @returns {void}
+   */
+  VIEW_IMAGE_LOCAL: (seq: number) => `${BASE_URL}/api/view/image/local?seq=${seq}`,
+
+  /**
+   * Upload a local file to Nextcloud natively, without routing
+   * bytes through the WebView.
+   * @regex ^/api/upload/local$
+   * @param auid (Query) AUID of the local file
+   * @param filename (Query) Destination path, e.g. /Photos/IMG_001.jpg
+   * @returns {fileid} File ID of the uploaded file
+   */
+  UPLOAD_LOCAL: (auid: string, filename: string) =>
+    `${BASE_URL}/api/upload/local?auid=${euc(auid)}&filename=${euc(filename)}`,
+
+  /**
    * Share a URL with native page.
    * The native client MUST NOT download the object but share the URL directly.
    * @regex ^/api/share/url/.+$
@@ -71,7 +122,8 @@ export const NAPI = {
   /**
    * Share an object (as blob) natively.
    * The list of objects to share is already set using setShareBlobs
-   * The native client MUST download the object using a download manager
+   * The native client MUST download the object in-process (never via the
+   * system DownloadManager, which cannot reach LAN hosts on Android 17)
    * and immediately prompt the user to download it. The asynchronous call
    * must return only after the object has been downloaded.
    * @regex ^/api/share/blobs$
@@ -85,6 +137,20 @@ export const NAPI = {
    * @returns
    */
   CONFIG_ALLOW_MEDIA: (val: boolean) => `${BASE_URL}/api/config/allow_media/${val ? '1' : '0'}`,
+
+  /**
+   * Allow media management (opens system media-management-apps screen)
+   * @regex ^/api/config/allow_manage_media$
+   * @returns
+   */
+  CONFIG_ALLOW_MANAGE_MEDIA: () => `${BASE_URL}/api/config/allow_manage_media`,
+
+  /**
+   * Offline asset download progress.
+   * @regex ^/api/assets/progress$
+   * @returns {status, done, total, error} of the web asset sync.
+   */
+  ASSETS_PROGRESS: () => `${BASE_URL}/api/assets/progress`,
 };
 
 /** NativeX synchronous API. */
@@ -94,6 +160,15 @@ export type NativeX = {
    * @returns Should always return true.
    */
   isNative: () => boolean;
+
+  /** General setup after boot. */
+  bootstrap?: () => void;
+
+  /** Get the native platform. */
+  getPlatform?: () => 'android' | 'ios';
+
+  /** No-op on the sync bridge. */
+  setupEventBus?: () => void;
 
   /**
    * Set the theme color of the app.
@@ -106,6 +181,12 @@ export type NativeX = {
    * Play a tap sound for UI interaction.
    */
   playTouchSound: () => void;
+
+  /**
+   * Vibrate for UI interaction.
+   * @param duration Duration in milliseconds
+   */
+  vibrate?: (duration: number) => void;
 
   /**
    * Make a native toast to the user.
@@ -127,10 +208,11 @@ export type NativeX = {
   /**
    * Start downloading a file from a given URL.
    * @param url URL to download from
-   * @param filename Filename to save as
+   * @param filename Filename to save as (empty: infer from response)
+   * @param title Optional label for the completion notification (e.g. album name)
    * @details An error must be shown to the user natively if the download fails.
    */
-  downloadFromUrl: (url: string, filename: string) => void;
+  downloadFromUrl: (url: string, filename: string, title?: string) => void;
 
   /**
    * Set the list of objects to share with SHARE_BLOB API.
@@ -138,36 +220,6 @@ export type NativeX = {
    * @details The SHARE_BLOB API must be called immediately after this call.
    */
   setShareBlobs: (objects: string) => void;
-
-  /**
-   * This signature is kept for backward compatibility.
-   * Play a video from the given AUID or URL(s).
-   * @param auid AUID of file (will play local if available)
-   * @param fileid File ID of the video (only used for file tracking)
-   * @param urlArray JSON-encoded array of URLs to play
-   * @details The URL array may contain multiple URLs, e.g. direct playback
-   * and HLS separately. The native client must try to play the first URL.
-   */
-  playVideo: (auid: string, fileid: number, urlArray: string) => void;
-
-  /**
-   * Play a video from the given AUID or URL(s).
-   * @param auid AUID of file (will play local if available)
-   * @param fileid File ID of the video (only used for file tracking)
-   * @param urlArray JSON-encoded array of URLs to play
-   * @param loop Whether the video should loop
-   * @details The URL array may contain multiple URLs, e.g. direct playback
-   * and HLS separately. The native client must try to play the first URL.
-   */
-  playVideo2: (auid: string, fileid: number, urlArray: string, loop?: boolean) => void;
-
-  /**
-   * Destroy the video player.
-   * @param fileid File ID of the video
-   * @details The native client must destroy the video player and free up resources.
-   * If the fileid doesn't match the playing video, the call must be ignored.
-   */
-  destroyVideo: (fileid: number) => void;
 
   /**
    * Set the local folders configuration to show in the timeline.
@@ -188,6 +240,15 @@ export type NativeX = {
   configHasMediaPermission: () => boolean;
 
   /**
+   * Check if silent local delete is allowed (no OS prompt).
+   * @returns Whether the app is a media management app.
+   */
+  canManageMedia?: () => boolean;
+
+  /** Playable video codecs for ExoPlayer as JSON array of ffprobe names. */
+  getPlayableVideoCodecs?: () => string;
+
+  /**
    * Get the current sync status.
    * @returns number of file synced or -1
    */
@@ -195,12 +256,100 @@ export type NativeX = {
 
   /**
    * Set if the given files have remote copies.
-   * @param auid List of AUIDs to set the server ID for (JSON-encoded)
-   * @param auid List of BUIDs to set the server ID for (JSON-encoded)
+   * @param auids List of AUIDs to set the server ID for (JSON-encoded)
+   * @param buids List of BUIDs to set the server ID for (JSON-encoded)
    * @param value Value of remote
    */
   setHasRemote: (auids: string, buids: string, value: boolean) => void;
+
+  /**
+   * Control the native hole video player (play/pause/seek/volume/mute/rate).
+   * @param json JSON-encoded NativeVideoCommand
+   */
+  nativeVideoCommand: (json: string) => void;
+
+  /** Show/hide the native image below the WebView. */
+  showNativeImage?: (show: boolean) => void;
+
+  /** Show/hide the native video below the WebView. */
+  showNativeVideo?: (show: boolean) => void;
+
+  /**
+   * Toggle HDR color mode for the activity window.
+   * @param enabled True for HDR, false for default
+   */
+  setHdrColorMode?: (enabled: boolean) => void;
+
+  /**
+   * Move/resize the native dummy image to the hole rect.
+   * @param x Left in CSS px
+   * @param y Top in CSS px
+   * @param w Width in CSS px
+   * @param h Height in CSS px
+   */
+  setNativeImageRect?: (x: number, y: number, w: number, h: number) => void;
+
+  /**
+   * Animate the native dummy image to the hole rect.
+   * @param x Left in CSS px
+   * @param y Top in CSS px
+   * @param w Width in CSS px
+   * @param h Height in CSS px
+   * @param duration Duration in ms
+   */
+  setNativeImageRectTransition?: (x: number, y: number, w: number, h: number, duration: number) => void;
+
+  /**
+   * Move/resize the native hole video to the hole rect.
+   * @param x Left in CSS px
+   * @param y Top in CSS px
+   * @param w Width in CSS px
+   * @param h Height in CSS px
+   */
+  setNativeVideoRect?: (x: number, y: number, w: number, h: number) => void;
 };
 
 /** The native interface is a global object that is injected by the native app. */
 export const nativex: NativeX = (<any>globalThis).nativex;
+
+/**
+ * @returns Whether the native interface is available.
+ */
+export function has() {
+  return !!nativex;
+}
+
+/** NativeX asynchronous (fire-and-forget) API over WebMessage. */
+export type NativeXAsync = Pick<
+  NativeX,
+  | 'bootstrap'
+  | 'setupEventBus'
+  | 'setThemeColor'
+  | 'playTouchSound'
+  | 'vibrate'
+  | 'toast'
+  | 'setHasRemote'
+  | 'showNativeImage'
+  | 'setNativeImageRect'
+  | 'setNativeImageRectTransition'
+  | 'showNativeVideo'
+  | 'setNativeVideoRect'
+  | 'nativeVideoCommand'
+  | 'setHdrColorMode'
+>;
+
+/** Get a fire-and-forget caller for one async method. */
+export function nxAsync<M extends keyof NativeXAsync>(method: M): NativeXAsync[M] | null {
+  // Feature detection: all async methods exist on the sync handler.
+  if (!nativex?.[method]) return null;
+
+  // Return a function that posts a message to the native app.
+  return (...args: unknown[]) => {
+    // The async native interface for fire-and-forget interactions.
+    const nativexAsync = (<any>globalThis).nativex_async;
+    // Legacy compatibility when the async bridge is not found.
+    if (!nativexAsync) (nativex[method] as (...a: unknown[]) => void)(...args);
+    // Modern async bridge: post a message to the native app.
+    else nativexAsync.postMessage(JSON.stringify({ method, args }));
+  };
+}

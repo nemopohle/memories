@@ -1,40 +1,105 @@
-import { showError } from '@nextcloud/dialogs';
+import { showError } from '@services/utils/dialog';
 
 import { translate as t } from '@services/l10n';
-import staticConfig from '@services/static-config';
-import * as utils from '@services/utils';
+import { config } from '@services/user-config';
+import { getPlayableVideoCodecsSync } from '@services/video/codec';
+import { attachVideoQualityHlsJs, detachVideoQuality, preferredHlsLevel } from './PsVideoQuality';
+import * as utils from '@services/utils/common';
 import * as nativex from '@native';
 import { API } from '@services/API';
 
-import type PhotoSwipe from 'photoswipe';
-import type { PsContent, PsEvent } from './types';
+import type { ViewerControlsCE, ViewerVideoNativeHoleCE } from '@components/custom-elements';
+import type { VideoController, VideoControllerElement } from '@typings';
+import type { PsContent, PsEvent, PsPhotoSwipe, PsSlide } from './types';
+import type Hls from 'hls.js';
+import type { FragmentLoaderConstructor, FragmentLoaderContext, HlsConfig } from 'hls.js';
 
-import type _Player from 'video.js/dist/types/player';
-import type _qualityLevels from 'videojs-contrib-quality-levels';
-
-// The return type of the qualityLevels function is not right
-type qualityLevels = (...args: Parameters<typeof _qualityLevels>) => ReturnType<typeof _qualityLevels> &
-  {
-    height: number | null;
-    width: number | null;
-    label: string | null;
-    enabled: boolean;
-  }[];
-
-// Augment player with plugins
-type Player = _Player & {
-  qualityLevels?: qualityLevels;
+type VideoSource = {
+  src: string;
+  type: string;
 };
 
+/** Native hole custom element plus the VideoController methods it exposes. */
+type NativeHolePlayer = ViewerVideoNativeHoleCE & Pick<VideoController, 'play' | 'pause' | 'load'>;
+
 type VideoContent = PsContent & {
-  videoElement: HTMLVideoElement | null;
-  videojs: Player | null;
-  plyr: globalThis.Plyr | null;
+  videoPlayer: VideoControllerElement | null;
+  videoHls: Hls | null;
+  videoIsHls: boolean;
+  /** Source fallback already attempted */
+  videoFailedOver: boolean;
+  /** Playback started at least once (don't fail over mid-playback) */
+  videoHasPlayed: boolean;
+  /** Abort for in-flight setup; renewed on activate, aborted on destroy. */
+  videoAbort: AbortController | null;
 };
 
 type PsVideoEvent = PsEvent & {
   content: VideoContent;
 };
+
+/** Interactive player elements; drags starting here must not move the slide */
+const PLAYER_UI_SELECTOR = [
+  'viewer-controls',
+  '.m-vc-controls',
+  '.m-vc-center',
+  '.v-popper__popper',
+  'button',
+  'input',
+  '[role="slider"]',
+  '[role="menu"]',
+  '[role="menuitem"]',
+].join(', ');
+
+// Cap buffer to avoid overloading go-vod while
+// processing requests from multiple users.
+function getHlsConfig(HlsClass: typeof Hls): Partial<HlsConfig> {
+  return {
+    /** Forward buffer target in seconds. */
+    maxBufferLength: 30,
+    /** Hard cap for forward buffer growth. */
+    maxMaxBufferLength: 30,
+    /** Backward buffer kept for seeking back. */
+    backBufferLength: 30,
+    /** Fetch the first segment while the manifest is still parsing. */
+    startFragPrefetch: true,
+    /** direct.m3u8 409s while probing; fail over fast, retry upgrade. */
+    playlistLoadPolicy: {
+      default: {
+        maxTimeToFirstByteMs: 3000,
+        maxLoadTimeMs: 3000,
+        timeoutRetry: { maxNumRetry: 100, retryDelayMs: 0, maxRetryDelayMs: 0 },
+        errorRetry: { maxNumRetry: 100, retryDelayMs: 1000, maxRetryDelayMs: 8000 },
+      },
+    },
+    errorPenaltyExpireMs: 3000,
+    /** Smooth estimate: cold transcode latency is not low bandwidth. */
+    abrEwmaFastVoD: 10,
+    abrEwmaSlowVoD: 15,
+    abrEwmaDefaultEstimate: 8000000,
+    abrMaxWithRealBitrate: true,
+    /** Down fast, up only on sustained headroom. */
+    abrBandWidthFactor: 0.8,
+    abrBandWidthUpFactor: 0.5,
+    /** Keep abandon responsive; slow transcode must downswitch, not stall. */
+    maxStarvationDelay: 4,
+    maxLoadingDelay: 4,
+    /**
+     * Cancel init segment loads silently. hls.js aborts an in-flight init on every
+     * fragment retry, and that init's abort handler then aborts the retry's
+     * fragment, so an init slower than one retry tick (cold transcode) loops forever.
+     */
+    fLoader: class extends HlsClass.DefaultConfig.loader {
+      abort() {
+        if ((this.context as FragmentLoaderContext | null)?.frag?.sn === 'initSegment') {
+          this.destroy();
+        } else {
+          super.abort();
+        }
+      }
+    } as FragmentLoaderConstructor,
+  };
+}
 
 /**
  * Check if slide has video content
@@ -44,510 +109,510 @@ export function isVideoContent(content: unknown): content is VideoContent {
 }
 
 class VideoContentSetup {
-  /** Last known quality that was set */
-  lastQuality: number | null = null;
-
-  /** Current wake lock */
   wakeLock: WakeLockSentinel | null = null;
 
-  constructor(
-    lightbox: PhotoSwipe,
-    private options: {
-      preventDragOffset: number;
-    },
-  ) {
+  /** hls.js chunk, prefetched so the player mounts fast on activation */
+  private hls = import('hls.js');
+
+  constructor(private lightbox: PsPhotoSwipe) {
     this.initLightboxEvents(lightbox);
     lightbox.on('init', () => {
       this.initPswpEvents(lightbox);
     });
   }
 
-  initLightboxEvents(lightbox: PhotoSwipe) {
-    lightbox.on('contentLoad', this.onContentLoad.bind(this));
-    lightbox.on('contentDestroy', this.onContentDestroy.bind(this));
-    lightbox.on('contentActivate', this.onContentActivate.bind(this));
-    lightbox.on('contentDeactivate', this.onContentDeactivate.bind(this));
-    lightbox.on('contentResize', this.onContentResize.bind(this));
+  private initLightboxEvents(lightbox: PsPhotoSwipe) {
+    lightbox.on('contentLoad', (e) => this.onContentLoad(e as unknown as PsVideoEvent));
+    lightbox.on('contentDestroy', (e) => this.onContentDestroy(e as unknown as PsVideoEvent));
+    lightbox.on('contentActivate', (e) => this.onContentActivate(e as unknown as PsVideoEvent));
+    lightbox.on('contentDeactivate', (e) => this.onContentDeactivate(e as unknown as PsVideoEvent));
+    lightbox.on('contentResize', (e) => this.onContentResize(e as unknown as typeof e & PsVideoEvent));
+    lightbox.on('zoomPanUpdate', (e) => this.onZoomPanUpdate(e as unknown as { slide: PsSlide }));
 
-    lightbox.addFilter('isKeepingPlaceholder', this.isKeepingPlaceholder.bind(this));
-    lightbox.addFilter('isContentZoomable', this.isContentZoomable.bind(this));
-    lightbox.addFilter('useContentPlaceholder', this.useContentPlaceholder.bind(this));
+    lightbox.addFilter('isKeepingPlaceholder', (k, c) => this.isKeepingPlaceholder(k, c as unknown as PsContent));
+    lightbox.addFilter('isContentZoomable', (z, c) => this.isContentZoomable(z, c as unknown as PsContent));
+    lightbox.addFilter('useContentPlaceholder', (u, c) => this.useContentPlaceholder(u, c as unknown as PsContent));
   }
 
-  initPswpEvents(pswp: PhotoSwipe) {
-    // Prevent draggin when pointer is in bottom part of the video
-    // todo: add option for this
+  private initPswpEvents(pswp: PsPhotoSwipe) {
+    // Drags starting on player UI (controls, sliders, menus) belong to the
+    // player; keep PhotoSwipe from dragging the slide underneath.
     pswp.on('pointerDown', (e) => {
-      const slide = pswp.currSlide;
-      if (isVideoContent(slide) && this.options.preventDragOffset) {
-        const origEvent = e.originalEvent;
-        if (origEvent.type === 'pointerdown') {
-          // Check if directly over the videojs control bar
-          const elems = document.elementsFromPoint(origEvent.clientX, origEvent.clientY);
-          if (elems.some((el) => el.classList.contains('plyr__controls'))) {
-            e.preventDefault();
-            return;
-          }
-
-          const videoHeight = Math.ceil(slide.height * slide.currZoomLevel);
-          const verticalEnding = videoHeight + slide.bounds.center.y;
-          const pointerYPos = origEvent.pageY - pswp.offset.y;
-          if (pointerYPos > verticalEnding - this.options.preventDragOffset && pointerYPos < verticalEnding) {
-            e.preventDefault();
-          }
-        }
-      }
-    });
-
-    // do not append video on nearby slides
-    pswp.on('appendHeavy', (e) => {
-      const content = e.slide.content;
-      if (isVideoContent(content)) {
-        if (e.slide.isActive && content.videoElement) {
-          this.initVideo(content);
-        }
+      if (!this.getCurrVideoContent(pswp)) return;
+      const target = e.originalEvent?.target as HTMLElement | null;
+      if (target?.closest?.(PLAYER_UI_SELECTOR)) {
+        e.preventDefault();
       }
     });
 
     pswp.on('close', () => {
-      this.destroyVideo(pswp.currSlide?.content as VideoContent);
+      const content = this.getCurrVideoContent(pswp);
+      if (content) this.destroyPlayer(content);
     });
 
     // Prevent closing when video fullscreen is active
     pswp.on('pointerMove', (e) => {
-      const plyr = (<VideoContent>pswp.currSlide?.content)?.plyr;
-      if (plyr?.fullscreen.active) {
+      if (!this.getCurrVideoContent(pswp)) return;
+      const fs = document.fullscreenElement as HTMLElement | null;
+      if (fs && (fs.classList.contains('video-container') || fs.querySelector('video'))) {
         e.preventDefault();
       }
     });
+
+    // Space toggles playback unless a focused control handles it
+    pswp.on('keydown', (e) => {
+      const player = this.getCurrVideoContent(pswp)?.videoPlayer;
+      if (!player) return;
+
+      const { key, target, repeat } = e.originalEvent;
+      if (e.defaultPrevented || key !== ' ' || repeat) return;
+      if (target !== document.body && target !== pswp.element) return;
+
+      e.originalEvent.preventDefault();
+      this.togglePlayback(player);
+    });
+
+    // Mouse click on the video toggles playback; touch taps toggle the UI
+    pswp.on('pointerUp', ({ originalEvent: e }) => {
+      const content = this.getCurrVideoContent(pswp);
+      if (!content?.videoPlayer || e.pointerType !== 'mouse' || e.target !== content.element) return;
+      if (pswp.gestures.isDragging || pswp.gestures.isMultitouch || pswp.mainScroll.isShifted()) return;
+      this.togglePlayback(content.videoPlayer);
+    });
   }
 
-  getDirectSrc(content: VideoContent) {
+  private togglePlayback(player: VideoControllerElement) {
+    if (player.paused) {
+      utils.runCatching(() => player.play());
+    } else {
+      player.pause();
+    }
+  }
+
+  private getCurrVideoContent(pswp: PsPhotoSwipe): VideoContent | null {
+    const content = pswp.currSlide?.content;
+    return isVideoContent(content) ? content : null;
+  }
+
+  private getDirectSrc(content: VideoContent): VideoSource {
     return {
       src: content.data.src,
       type: 'video/mp4', // chrome refuses to play video/quicktime, so fool it
     };
   }
 
-  getHLSsrc(content: VideoContent) {
-    // Get base URL
+  private getHLSsrc(content: VideoContent, player: HTMLElement): VideoSource {
     const fileid = content.data.photo.fileid;
     return {
-      src: API.VIDEO_TRANSCODE(fileid),
-      type: 'application/x-mpegURL',
+      src: API.VIDEO_TRANSCODE(fileid, 'index.m3u8', this.getPlayableCodecs(player)),
+      type: 'application/x-mpegurl',
     };
   }
 
-  async initVideo(content: VideoContent) {
-    if (!isVideoContent(content) || content.videojs) {
-      return;
-    }
-
-    // Prevent screen from sleeping
-    this.getWakeLock();
-
-    // Sources list
-    const sources: { src: string; type: string }[] = [];
-
-    // Add HLS source if enabled
-    if (!staticConfig.getSync('vod_disable')) {
-      sources.push(this.getHLSsrc(content));
-    }
-    sources.push(this.getDirectSrc(content)); // direct source
-
-    // Hand off to native player if available
-    if (nativex.has()) {
-      // Local videos are played back directly
-      // Remote videos are played back via HLS / Direct
-      nativex.playVideo(
-        content.data.photo,
-        sources.map((s) => s.src),
-      );
-      return;
-    }
-
-    // Prevent double loading
-    content.videojs = {} as any;
-
-    // Load videojs scripts
-    if (!_m.video.videojs) {
-      await import('@services/videojs');
-    }
-
-    // Create video element
-    content.videoElement = document.createElement('video');
-    content.videoElement.className = 'video-js';
-    content.videoElement.setAttribute('poster', content.data.msrc!);
-    content.videoElement.setAttribute('preload', 'none');
-    content.videoElement.setAttribute('controls', '');
-    content.videoElement.setAttribute('playsinline', '');
-
-    // Add the video element to the actual container
-    content.element?.appendChild(content.videoElement);
-
-    const overrideNative = !_m.video.videojs.browser.IS_SAFARI;
-    const vjs = (content.videojs = _m.video.videojs(content.videoElement, {
-      fill: true,
-      autoplay: true,
-      controls: false,
-      sources: sources,
-      preload: 'metadata',
-      playbackRates: [0.5, 1, 1.5, 2],
-      responsive: true,
-      retryOnError: true,
-      html5: {
-        vhs: {
-          overrideNative: overrideNative,
-          withCredentials: false,
-          useBandwidthFromLocalStorage: true,
-          useNetworkInformationApi: true,
-          limitRenditionByPlayerDimensions: false,
-          handlePartialData: true,
-        },
-        nativeAudioTracks: !overrideNative,
-        nativeVideoTracks: !overrideNative,
-      },
-    }));
-
-    // Play the video (hopefully)
-    const playWithDelay = () => setTimeout(() => this.playNoThrow(content.videojs), 100);
-    playWithDelay();
-
-    // Initialize Plyr
-    const initPlyr = () => {
-      if (content.plyr) return;
-
-      // Check if src is set to direct at the time of initialization.
-      // If this is the case then loading the HLS stream failed
-      // and we should warn the admin. We know this since the HLS src
-      // is always the first, and the switch to user preferences is done
-      // only during / after Plyr is initialized.
-      // So any switches to direct till this point are failure fallbacks.
-      if (!staticConfig.getSync('vod_disable')) {
-        if (utils.isAdmin && overrideNative && !vjs.src(undefined)?.endsWith('.m3u8')) {
-          showError(t('memories', 'Transcoding failed, check Nextcloud logs.'));
-        }
-
-        // Register error callback for fallback from direct to HLS.
-        // Fallbacks till this point are handled by videojs natively.
-        vjs.on('error', () => {
-          if (!vjs.src(undefined)?.endsWith('.m3u8')) {
-            console.warn('PsVideo: Direct video stream could not be opened, trying HLS');
-            vjs.src(this.getHLSsrc(content));
-          }
-        });
-      }
-
-      this.initPlyr(content);
+  private getLocalSrc(content: VideoContent, player: HTMLElement): VideoSource | null {
+    const url = nativex.getLocalVideoUrl(content.data.photo, this.isNativeHolePlayer(player));
+    if (!url) return null;
+    return {
+      src: url,
+      type: 'video/mp4',
     };
+  }
 
-    content.videojs.one('canplay', () => {
-      content.videoElement = content.videojs?.el()?.querySelector('video') ?? null;
+  /** Initial source: HLS unless transcoding is disabled */
+  private getPreferredSrc(content: VideoContent, player: HTMLElement): { src: VideoSource; videoIsHls: boolean } {
+    // Trash has no transcoding, play the file directly.
+    if (content.data.photo.trashInfo) {
+      return { src: this.getDirectSrc(content), videoIsHls: false };
+    }
 
-      // Initialize the player UI if not done by now
-      utils.setRenewingTimeout(this, 'plyrinit', initPlyr, 0);
+    // Check if a local file is available (NativeX).
+    const local = this.getLocalSrc(content, player);
+    if (local) {
+      return { src: local, videoIsHls: false };
+    } else if (!config.vod_disable) {
+      return { src: this.getHLSsrc(content, player), videoIsHls: true };
+    } else {
+      return { src: this.getDirectSrc(content), videoIsHls: false };
+    }
+  }
 
-      // Hide the preview image
-      content.placeholder?.element?.setAttribute('hidden', 'true');
-
-      // Another attempt to play the video
-      playWithDelay();
-    });
-
-    content.videojs.qualityLevels?.({})?.on('addqualitylevel', (e: any) => {
-      if (e.qualityLevel?.label?.includes('max.m3u8')) {
-        // This is the highest quality level
-        // and guaranteed to be the last one
-        return initPlyr();
-      }
-
-      // Fallback
-      utils.setRenewingTimeout(this, 'plyrinit', initPlyr, 0);
+  private getPosterSrc(content: PsContent): string {
+    return utils.getPreviewUrl({
+      photo: content.data.photo,
+      msize: 1024,
     });
   }
 
-  destroyVideo(content: VideoContent) {
-    if (isVideoContent(content)) {
-      // Release wake lock
-      this.releaseWakeLock();
+  private getStoryboardUrl(content: VideoContent, player: HTMLElement): string | null {
+    if (utils.isLocalPhoto(content.data.photo)) return null;
+    const api = API.VIDEO_STORYBOARD(content.data.photo.fileid, 'storyboard.vtt', this.getPlayableCodecs(player));
+    return utils.runCatching(() => new URL(api, window.location.href).href);
+  }
 
-      // Destroy exoplayer
-      if (nativex.has()) {
-        // Add a timeout in case another video initializes
-        // immediately after this one is destroyed
-        setTimeout(() => nativex.destroyVideo(content.data.photo), 500);
-        return;
-      }
+  private async initPlayer(content: VideoContent) {
+    // Slide may have been destroyed while waiting for activation
+    if (!isVideoContent(content) || content.videoPlayer || !content.element || !content.slide?.isActive) {
+      return;
+    }
 
-      // Destroy videojs
-      content.videojs?.pause?.();
-      content.videojs?.dispose?.();
-      content.videojs = null;
+    // Clean up in case old state is remaining.
+    utils.runCatching(() => content.videoHls?.destroy());
+    content.videoHls = null;
 
-      // Destroy plyr
-      content.plyr?.elements?.container?.remove();
-      content.plyr?.destroy();
-      content.plyr = null;
+    // Fresh abort for this setup; destroy aborts it.
+    content.videoAbort?.abort();
+    content.videoAbort = new AbortController();
+    const signal = content.videoAbort.signal;
 
-      // Clear the video element
-      if (content.element instanceof HTMLDivElement) {
-        const elem = content.element;
-        while (elem.lastElementChild) {
-          elem.removeChild(elem.lastElementChild);
+    // Make elements.
+    const stage = document.createElement('div');
+    stage.className = 'memories-video-stage';
+
+    // Backing player: native hole view when available, else the web video tag.
+    const player: VideoControllerElement = nativex.viewVideoIsEnabled()
+      ? this.initPlayerNativeHole(content)
+      : this.initPlayerWeb(content);
+    if (!player || signal.aborted) return;
+
+    player.addEventListener(
+      'playing',
+      () => {
+        if (signal.aborted) return;
+        content.videoHasPlayed = true;
+        if (content.slide) {
+          content.slide.data.nxVideoState = 'loaded';
         }
-      }
-      content.videoElement = null;
+        player.dataset.started = 'true';
+        this.lightbox.dispatch('initialZoomPan');
+        this.getWakeLock();
+      },
+      { signal },
+    );
+    player.addEventListener(
+      'error',
+      () => {
+        if (content.slide) {
+          content.slide.data.nxVideoState = 'error';
+        }
+        void this.tryFailover(content);
+      },
+      { signal },
+    );
 
-      // Restore placeholder image
-      content.placeholder?.element?.removeAttribute('hidden');
+    if (config.video_autoplay === 'true') {
+      player.preload = 'metadata';
+      player.autoplay = true;
+    } else {
+      player.preload = 'none';
+      player.autoplay = false;
+    }
+
+    if (config.video_loop) {
+      player.loop = true;
+    }
+
+    await this.attachPlayerSource(content, player, signal);
+    if (signal.aborted) return;
+    content.videoPlayer = player;
+
+    stage.appendChild(player);
+    content.element.appendChild(stage);
+
+    // Full-viewport player in the slide holder; onZoomPanUpdate mirrors
+    // PhotoSwipe's native slide values onto the picture layer.
+    content.slide?.holderElement?.appendChild(content.element);
+
+    // Native controls (Vue custom element, registered globally).
+    const viewerControls = document.createElement('viewer-controls') as ViewerControlsCE;
+    viewerControls.video = player;
+    viewerControls.thumbnails = this.getStoryboardUrl(content, player);
+    content.element.appendChild(viewerControls);
+
+    // Attempt autoplay (may be blocked until user gesture).
+    if (config.video_autoplay === 'true') {
+      utils.runCatching(() => player.play());
     }
   }
 
-  initPlyr(content: VideoContent) {
-    if (content.plyr || !content.videojs || !content.element) return;
-
-    content.videoElement = content.videojs?.el()?.querySelector('video');
-    if (!content.videoElement) return;
-
-    // Retain original parent for video element
-    const origParent = content.videoElement.parentElement!;
-
-    // Populate quality list
-    const qualityNums: number[] = [];
-    let hasOriginal = false;
-    const qualityList = content.videojs?.qualityLevels?.({});
-    if (qualityList?.length) {
-      for (let i = 0; i < qualityList.length; i++) {
-        const { width, height, label } = qualityList[i];
-        qualityNums.push(Math.min(width!, height!));
-        hasOriginal ||= label?.includes('max.m3u8') ?? false;
-      }
-    }
-
-    // Sort quality list descending
-    qualityNums.sort((a, b) => b - a);
-
-    // The qualityList is empty on iOS Safari
-    if (!staticConfig.getSync('vod_disable') && (qualityNums.length || _m.video.videojs.browser.IS_SAFARI)) {
-      qualityNums.unshift(0); // adaptive
-    }
-
-    if (hasOriginal) qualityNums.unshift(-1); // original
-    if (true) qualityNums.unshift(-2); // direct
-
-    // Create the plyr instance
-    const opts: Plyr.Options = {
-      i18n: {
-        qualityLabel: {
-          '-2': t('memories', 'Direct'),
-          '-1': t('memories', 'Original'),
-          '0': t('memories', 'Auto'),
-        },
-      },
-      fullscreen: {
-        enabled: true,
-        // container: we need to set this after Plyr is loaded
-        // since we don't initialize Plyr inside the container,
-        // and this container is computed during construction
-        // https://github.com/sampotts/plyr/blob/20bf5a883306e9303b325e72c9102d76cc733c47/src/js/fullscreen.js#L30
-      },
-      loop: {
-        active: staticConfig.getSync('video_loop'),
-      },
-    };
-
-    // Add quality options
-    if (qualityNums) {
-      opts.quality = {
-        default: Number(staticConfig.getSync('video_default_quality')),
-        options: qualityNums,
-        forced: true,
-        onChange: (quality: number) => this.changeQuality(content, quality),
-      };
-    }
-
-    // Initialize Plyr and custom CSS
-    const plyr = new _m.video.Plyr(content.videoElement, opts);
-    const container = plyr.elements.container!;
-
-    container.style.height = '100%';
-    container.style.width = '100%';
-    container.querySelectorAll('button').forEach((el) => el.classList.add('button-vue'));
-    container.querySelectorAll('progress').forEach((el) => el.classList.add('vue'));
-    container.style.backgroundColor = 'transparent';
-    plyr.elements.wrapper!.style.backgroundColor = 'transparent';
-
-    // Set the fullscreen element to the container
-    plyr.elements.fullscreen = content.slide?.holderElement || null;
-
-    // Done with init
-    content.plyr = plyr;
-
-    // Wait for animation to end before showing Plyr
-    container.style.opacity = '0';
-    setTimeout(() => {
-      container.style.opacity = '1';
-    }, 250);
-
-    // Restore original parent of video element
-    if (content.videoElement.parentElement !== origParent) {
-      // Shouldn't happen when plyr-wrap.patch is applied
-      console.error('PsVideo: Video element parent was changed. Is plyr-wrap.patch applied?');
-      origParent.appendChild(content.videoElement);
-    }
-
-    // Move plyr to the slide container
-    content.slide?.holderElement?.appendChild(container);
-
-    // Add fullscreen orientation hooks
-    if ((screen.orientation as any)?.lock) {
-      // Store the previous orientation
-      // This is because unlocking (at least on Chrome) does
-      // not restore the previous orientation
-      let previousOrientation: OrientationType | undefined;
-
-      // Lock orientation when entering fullscreen
-      plyr.on('enterfullscreen', async (event) => {
-        const h = content.data.photo.h;
-        const w = content.data.photo.w;
-
-        if (h && w) {
-          previousOrientation ||= screen.orientation.type;
-          const orientation = h < w ? 'landscape' : 'portrait';
-
-          try {
-            await (screen.orientation as any).lock(orientation);
-          } catch (e) {
-            previousOrientation = undefined;
-          }
-        }
-      });
-
-      // Unlock orientation when exiting fullscreen
-      plyr.on('exitfullscreen', async (event: Plyr.PlyrEvent) => {
-        try {
-          if (previousOrientation) {
-            await (screen.orientation as any).lock(previousOrientation);
-            previousOrientation = undefined;
-          }
-        } catch (e) {
-          // Ignore
-        } finally {
-          screen.orientation.unlock();
-        }
-      });
-    }
+  /** Backing web player: video tag. */
+  private initPlayerWeb(content: VideoContent): VideoControllerElement {
+    const player = document.createElement('video');
+    player.className = 'memories-video';
+    player.poster = this.getPosterSrc(content);
+    player.playsInline = true;
+    player.controls = false;
+    player.volume = config.video_volume;
+    player.muted = config.video_muted;
+    player.defaultPlaybackRate = config.video_speed;
+    player.playbackRate = config.video_speed;
+    return player;
   }
 
-  changeQuality(content: VideoContent, quality: number | null) {
-    if (quality === null) return;
-    this.lastQuality = quality;
+  /** Backing fake element for native player. */
+  private initPlayerNativeHole(content: VideoContent): VideoControllerElement {
+    const element = document.createElement('viewer-video-native-hole') as ViewerVideoNativeHoleCE;
+    element.photo = content.data.photo;
+    return element as any;
+  }
 
-    // Changing the quality sometimes throws strange
-    // DOMExceptions when initializing; don't let this stop
-    // Plyr from being constructed altogether.
-    // https://github.com/videojs/http-streaming/pull/1439
-    try {
-      const qualityList = content.videojs?.qualityLevels?.({});
-      if (!qualityList || !content.videojs) return;
+  /** Attach the preferred source: element src for the native hole, HLS/direct for web. */
+  private async attachPlayerSource(content: VideoContent, player: VideoControllerElement, signal: AbortSignal) {
+    // Late mount: media loads since the slide is active.
+    const { src, videoIsHls } = this.getPreferredSrc(content, player);
+    content.videoIsHls = videoIsHls;
 
-      const isHLS = content.videojs.src(undefined)?.includes('m3u8');
-
-      if (quality === -2) {
-        // Direct playback
-        // Prevent any useless transcodes
-        for (let i = 0; i < qualityList.length; ++i) {
-          qualityList[i].enabled = false;
-        }
-
-        // Set the source to the original video
-        if (isHLS) {
-          this.changeSourceKeepTime(content.videojs, this.getDirectSrc(content));
-        }
-        return;
+    if (player instanceof HTMLVideoElement) {
+      if (videoIsHls) {
+        await this.attachHlsSource(content, player, src.src, signal);
       } else {
-        // Set source to HLS
-        if (!isHLS) {
-          this.changeSourceKeepTime(content.videojs, this.getHLSsrc(content));
+        this.attachDirectSource(player, src);
+      }
+    } else if (this.isNativeHolePlayer(player)) {
+      player.src = nativex.addOrigin(src.src);
+    }
+  }
+
+  private isNativeHolePlayer(player: HTMLElement): player is NativeHolePlayer {
+    return player.tagName === 'VIEWER-VIDEO-NATIVE-HOLE';
+  }
+
+  private getPlayableCodecs(player: HTMLElement): string[] {
+    return this.isNativeHolePlayer(player)
+      ? nativex.getNativePlayableCodecsSync()
+      : (getPlayableVideoCodecsSync() ?? []);
+  }
+
+  private attachDirectSource(player: HTMLVideoElement, src: VideoSource) {
+    // <source type> preserves the mp4 masquerade for quicktime.
+    player.removeAttribute('src');
+    player.innerHTML = '';
+    const source = document.createElement('source');
+    source.src = src.src;
+    source.type = src.type;
+    source.addEventListener('error', () => player.dispatchEvent(new Event('error')));
+    player.appendChild(source);
+    if (config.video_autoplay === 'true') {
+      player.load();
+    }
+  }
+
+  private async attachHlsSource(content: VideoContent, player: HTMLVideoElement, url: string, signal: AbortSignal) {
+    // Clear any previous source (e.g. direct failover) so it can't win.
+    player.removeAttribute('src');
+    player.innerHTML = '';
+
+    // Get the hls.js module (async chunk load).
+    const mod = await this.hls;
+
+    // Slide may have been destroyed while loading hls.js
+    if (signal.aborted) {
+      return;
+    }
+
+    const Hls = mod.default;
+    if (!Hls.isSupported()) {
+      // Fall back to native HLS if available (e.g. iOS <17.1)
+      if (player.canPlayType('application/vnd.apple.mpegurl')) {
+        player.src = url;
+        if (config.video_autoplay === 'true') {
+          player.load();
         }
+        return;
       }
 
-      // Enable only the selected quality
-      for (let i = 0; i < qualityList.length; ++i) {
-        const { width, height, label } = qualityList[i];
-        const pixels = Math.min(width!, height!);
-        qualityList[i].enabled =
-          !quality || // auto
-          pixels === quality || // exact match
-          ((label?.includes('max.m3u8') ?? false) && quality === -1); // max
+      console.warn('PsVideo: HLS not supported, falling back to direct');
+      content.videoIsHls = false;
+      this.attachDirectSource(player, this.getDirectSrc(content));
+      return;
+    }
+
+    const hls = new Hls(getHlsConfig(Hls));
+    content.videoHls = hls;
+    hls.attachMedia(player);
+    if (config.video_autoplay === 'true') {
+      hls.loadSource(url);
+    } else {
+      player.addEventListener('play', () => hls.loadSource(url), { once: true, signal });
+    }
+    attachVideoQualityHlsJs(player, hls);
+    this.pickInitialLevel(hls);
+
+    hls.on(Hls.Events.ERROR, (_event, data) => {
+      if (data?.fatal) {
+        player.dispatchEvent(new Event('error'));
       }
-    } catch (e) {
-      console.warn(e);
+    });
+  }
+
+  /**
+   * Fall back between HLS and direct on initial load failure.
+   * Mid-playback errors are left to hls.js recovery.
+   */
+  private async tryFailover(content: VideoContent) {
+    if (!isVideoContent(content) || content.videoFailedOver || content.videoHasPlayed) return;
+    if (utils.isLocalPhoto(content.data.photo)) return; // local-only
+    if (content.data.photo.trashInfo) return; // trash
+    if (config.vod_disable) return;
+
+    const player = content.videoPlayer;
+    const signal = content.videoAbort?.signal;
+    if (!signal || !player) return;
+    content.videoFailedOver = true;
+    if (player instanceof HTMLVideoElement) {
+      await this.tryFailoverWeb(content, player, signal);
+    } else if (this.isNativeHolePlayer(player)) {
+      this.tryFailoverNativeHole(content, player);
     }
   }
 
-  changeSourceKeepTime(vidjs: Player, src: { src: string; type: string }) {
-    const time = vidjs.currentTime();
-    vidjs.src(src);
-    vidjs.currentTime(time);
-    this.playNoThrow(vidjs);
-  }
+  private async tryFailoverWeb(content: VideoContent, player: HTMLVideoElement, signal: AbortSignal) {
+    const wasHLS = content.videoIsHls;
+    content.videoIsHls = !wasHLS;
 
-  async playNoThrow(vidjs: Player | null) {
-    try {
-      await vidjs?.play();
-    } catch (e) {
-      // Ignore - video destroyed?
+    // Tear down HLS before switching sources.
+    detachVideoQuality(player);
+    utils.runCatching(() => content.videoHls?.destroy());
+    content.videoHls = null;
+
+    if (wasHLS) {
+      console.warn('PsVideo: HLS stream failed, falling back to direct');
+      if (utils.isAdmin) {
+        showError(t('memories', 'Transcoding failed, check Nextcloud logs.'));
+      }
+      this.attachDirectSource(player, this.getDirectSrc(content));
+    } else {
+      console.warn('PsVideo: Direct video stream could not be opened, trying HLS');
+      await this.attachHlsSource(content, player, this.getHLSsrc(content, player).src, signal);
     }
+
+    if (signal.aborted) return;
+    if (wasHLS) {
+      utils.runCatching(() => player.load());
+    }
+    utils.runCatching(() => player.play());
   }
 
-  onContentDestroy({ content }: PsVideoEvent) {
-    this.destroyVideo(content);
+  private tryFailoverNativeHole(content: VideoContent, player: NativeHolePlayer) {
+    const wasHLS = content.videoIsHls;
+    content.videoIsHls = !wasHLS;
+
+    const src = wasHLS ? this.getDirectSrc(content).src : this.getHLSsrc(content, player).src;
+    if (wasHLS) {
+      console.warn('PsVideo: Native hole HLS stream failed, falling back to direct');
+    } else {
+      console.warn('PsVideo: Native hole direct stream could not be opened, trying HLS');
+    }
+    player.src = nativex.addOrigin(src);
+    utils.runCatching(() => player.play());
   }
 
-  onContentResize(e: PsVideoEvent & { width: number; height: number }) {
+  private destroyPlayer(content: VideoContent) {
+    if (!isVideoContent(content)) return;
+    content.videoAbort?.abort();
+
+    this.releaseWakeLock();
+
+    const player = content.videoPlayer;
+    utils.runCatching(() => player?.pause());
+
+    detachVideoQuality(player);
+    utils.runCatching(() => content.videoHls?.destroy());
+    content.videoHls = null;
+
+    if (player) {
+      utils.runCatching(() => {
+        player.removeAttribute('src');
+        player.load();
+      });
+    }
+    if (content.element) {
+      content.element.innerHTML = '';
+    }
+    if (content.slide) {
+      content.slide.data.nxVideoState = undefined;
+    }
+    content.videoPlayer = null;
+    content.videoFailedOver = false;
+    content.videoHasPlayed = false;
+  }
+
+  private onContentDestroy({ content }: PsVideoEvent) {
+    this.destroyPlayer(content);
+  }
+
+  private onContentResize(e: PsVideoEvent & { width: number; height: number }) {
     if (isVideoContent(e.content)) {
       e.preventDefault();
 
-      const width = e.width;
-      const height = e.height;
-      const content = e.content;
-
-      if (content.element) {
-        content.element.style.width = width + 'px';
-        content.element.style.height = height + 'px';
-      }
+      const { width, height, content } = e;
 
       // override placeholder size, so it more accurately matches the video
       const phStyle = content.placeholder?.element?.style;
       if (phStyle) {
         phStyle.transform = 'none';
-        phStyle.width = width + 'px';
-        phStyle.height = height + 'px';
+        phStyle.width = `${width}px`;
+        phStyle.height = `${height}px`;
       }
     }
   }
 
-  isContentZoomable(isZoomable: boolean, content: PsContent) {
-    return !isVideoContent(content) && isZoomable;
+  private isContentZoomable(isZoomable: boolean, content: PsContent) {
+    return isVideoContent(content) || isZoomable;
   }
 
-  isKeepingPlaceholder(keep: boolean, content: PsContent) {
-    if (isVideoContent(content)) {
-      return true;
+  private isKeepingPlaceholder(keep: boolean, content: PsContent) {
+    return isVideoContent(content) || keep;
+  }
+
+  private onContentActivate({ content }: PsVideoEvent) {
+    this.initPlayer(content).catch((e) => console.error('PsVideo: failed to init player', e));
+  }
+
+  private onContentDeactivate({ content }: PsVideoEvent) {
+    this.destroyPlayer(content);
+  }
+
+  /**
+   * Mirror the native slide transform onto the picture layer only.
+   * Maps the target picture rect back to the viewport-aspect box that
+   * contains it centered; identity at rest, so settled visuals are pure CSS.
+   */
+  private onZoomPanUpdate({ slide }: { slide: PsSlide }) {
+    const content = slide?.content as VideoContent | undefined;
+    if (!content || !isVideoContent(content)) return;
+
+    const el = content.element as HTMLElement | undefined;
+    const stage = el?.querySelector('.memories-video-stage') as HTMLElement | null;
+    if (!el || !stage) return;
+
+    if (el.parentElement !== slide.holderElement) return;
+
+    const vw0 = slide.panAreaSize.x;
+    const vh0 = slide.panAreaSize.y;
+    const dispW = slide.width * slide.zoomLevels.initial;
+    const dispH = slide.height * slide.zoomLevels.initial;
+    const k = slide.zoomLevels.initial ? slide.currZoomLevel / slide.zoomLevels.initial : NaN;
+    if (!vw0 || !vh0 || !dispW || !dispH || !Number.isFinite(k)) {
+      if (stage.style.transform) stage.style.transform = '';
+      return;
     }
-    return keep;
+
+    const tw = dispW * k;
+    const th = dispH * k;
+    const tcx = slide.pan.x + tw / 2;
+    const tcy = slide.pan.y + th / 2;
+
+    const bw = Math.max(tw, (th * vw0) / vh0);
+    const bh = Math.max(th, (tw * vh0) / vw0);
+    const bx = tcx - bw / 2;
+    const by = tcy - bh / 2;
+    const s = bw / vw0;
+
+    const settled = Math.abs(bx) < 0.5 && Math.abs(by) < 0.5 && Math.abs(s - 1) < 1e-6;
+    stage.style.transform = settled ? '' : `translate3d(${bx}px, ${by}px, 0) scale(${s})`;
   }
 
-  onContentActivate({ content }: PsVideoEvent) {
-    this.initVideo(content);
-  }
-
-  onContentDeactivate({ content }: PsVideoEvent) {
-    this.destroyVideo(content);
-  }
-
-  onContentLoad(e: PsVideoEvent) {
+  private onContentLoad(e: PsVideoEvent) {
     const content: PsContent = e.content;
     if (!isVideoContent(content)) return;
 
@@ -557,18 +622,18 @@ class VideoContentSetup {
 
     if (content.element) return;
 
-    // Create DIV
+    // Create DIV; the player is mounted on activation (late mount)
     content.element = document.createElement('div');
     content.element.classList.add('video-container');
 
     content.onLoaded();
   }
 
-  useContentPlaceholder(usePlaceholder: boolean, content: PsContent) {
+  private useContentPlaceholder(usePlaceholder: boolean, content: PsContent) {
     return isVideoContent(content) || usePlaceholder;
   }
 
-  async getWakeLock() {
+  private async getWakeLock() {
     try {
       await this.releaseWakeLock();
       this.wakeLock = await navigator.wakeLock?.request('screen');
@@ -577,11 +642,54 @@ class VideoContentSetup {
     }
   }
 
-  async releaseWakeLock() {
+  private async releaseWakeLock() {
     try {
       await this.wakeLock?.release();
     } finally {
       this.wakeLock = null;
+    }
+  }
+
+  /** Pin the admin default quality ('-1' = original); auto starts on the stream copy. */
+  private pickInitialLevel(hls: Hls) {
+    const spec = config.video_default_quality || '0';
+
+    const applyLevel = () => {
+      const levels = hls.levels;
+      if (!levels?.length) return;
+
+      const preferred = preferredHlsLevel(hls);
+      if (preferred !== -1) {
+        utils.runCatching(() => (hls.nextLevel = preferred));
+        return;
+      }
+
+      // ABR stays on to switch down, but rarely climbs to the copy.
+      if (spec === '0') {
+        const direct = levels.findIndex((l) => /\/direct\.m3u8(\?|$)/.test(l.uri));
+        if (direct !== -1) hls.startLevel = direct;
+        return;
+      }
+
+      let idx = levels.length - 1;
+      if (spec !== '-1') {
+        const target = Number.parseInt(spec, 10);
+        if (!Number.isFinite(target) || target <= 0) return;
+        const best =
+          levels.filter((l) => (l.height ?? 0) <= target).sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0] ??
+          levels[0];
+        idx = levels.indexOf(best);
+      }
+
+      // Player may be gone by the time the manifest parses.
+      utils.runCatching(() => (hls.nextLevel = idx));
+    };
+
+    if (hls.levels?.length) {
+      applyLevel();
+    } else {
+      const { Events } = hls.constructor as typeof Hls;
+      hls.once(Events.MANIFEST_PARSED, applyLevel);
     }
   }
 }

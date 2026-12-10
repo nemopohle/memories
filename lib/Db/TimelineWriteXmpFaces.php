@@ -5,16 +5,11 @@ declare(strict_types=1);
 namespace OCA\Memories\Db;
 
 use OCA\Memories\Service\XmpFaces;
-use OCA\Memories\Settings\SystemConfig;
-use OCA\Memories\Util;
 use OCP\DB\QueryBuilder\IQueryBuilder;
-use OCP\IDBConnection;
-use Psr\Log\LoggerInterface;
 
 trait TimelineWriteXmpFaces
 {
-    protected IDBConnection $connection;
-    protected LoggerInterface $logger;
+    use TimelineWriteBase;
 
     /**
      * Delete people that no longer have any faces.
@@ -52,7 +47,7 @@ trait TimelineWriteXmpFaces
      */
     protected function updateXmpFaces(int $fileId, array $exif, bool $isNew, bool $isVideo): void
     {
-        if (!SystemConfig::get('memories.xmp_faces.enabled')) {
+        if (!$this->systemConfig->get('memories.xmp_faces.enabled')) {
             return;
         }
 
@@ -80,7 +75,7 @@ trait TimelineWriteXmpFaces
                 $people[] = [$this->getOrCreateXmpPerson($face['name']), $face];
             }
 
-            Util::transaction(function () use ($fileId, $people): void {
+            $this->util->transaction(function () use ($fileId, $people): void {
                 $this->clearXmpFaces($fileId);
 
                 foreach ($people as [$personId, $face]) {

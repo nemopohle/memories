@@ -18,11 +18,11 @@ NVIDIA GPUs support hardware transcoding using NVENC.
 
 !!! tip "Hardware acceleration is optional"
 
-    Hardware acceleration is optional and not required for Memories to function. If you do not have hardware acceleration, Memories will use the CPU for transcoding.
+    Hardware acceleration is optional and not required for Memories to function. Transcoding itself is disabled by default (`memories.vod.disable`). If you enable transcoding without hardware acceleration, Memories will use the CPU.
 
 !!! bug "Filing bugs related to transcoding"
 
-    If you have issues with hardware transcoding, reach out for [help](/faq/#getting-help). Make sure you include details about your setup such as how the transcoder is set up, the version of each component and **the logs from the transcoder**.
+    If you have issues with hardware transcoding, reach out for [help](./faq.md#getting-help). Make sure you include details about your setup such as how the transcoder is set up, the version of each component and **the logs from the transcoder**.
 
 ## External Transcoder
 
@@ -32,7 +32,7 @@ NVIDIA GPUs support hardware transcoding using NVENC.
     This setup utilizes a separate docker container that contains the hardware drivers and ffmpeg.
     If you cannot do this, other installation methods are also possible.
 
-[go-vod](https://github.com/pulsejet/memories/tree/master/go-vod), the transcoder of Memories, comes with a pre-built Docker image based on `linuxserver/ffmpeg`. The docker image connects to your Nextcloud instance and pulls the go-vod binary on startup. To set up an external transcoder, follow these steps.
+[go-vod](https://github.com/pulsejet/memories/tree/master/go-vod), the transcoder of Memories, comes with a pre-built Docker image based on `jellyfin/jellyfin` (providing `jellyfin-ffmpeg`). The docker image connects to your Nextcloud instance and pulls the go-vod binary on startup. To set up an external transcoder, follow these steps.
 
 1. Use a `docker-compose.yml` that runs the go-vod container and mounts the Nextcloud data directories to it. You must specify `NEXTCLOUD_HOST` to match the name of your Nextcloud container.
 
@@ -49,22 +49,41 @@ NVIDIA GPUs support hardware transcoding using NVENC.
         init: true
         depends_on:
           - server
+        healthcheck:
+          test: ["CMD-SHELL", "curl -f http://localhost:47788/health || exit 1"]
+          interval: 30s
+          timeout: 5s
+          retries: 3
+          start_period: 30s
         environment:
-          - NEXTCLOUD_HOST=https://your-nextcloud-url
-          # - NEXTCLOUD_ALLOW_INSECURE=1 # (self-signed certs or no HTTPS)
+          - NEXTCLOUD_HOST=http://your-nextcloud-host.com
+          - NEXTCLOUD_ALLOW_INSECURE=1 # (self-signed certs or no HTTPS)
           - NVIDIA_VISIBLE_DEVICES=all
+          - CACHE_DIR=/cache
+          - GO_VOD_BRIDGE_ENABLED=true # (options: https://memories.gallery/system-config/)
+          - GO_VOD_BRIDGE_MAX_WORKERS=4
+          - GO_VOD_BRIDGE_MIN_WORKERS=1
+          - GO_VOD_BRIDGE_WORKER_TTL=30
+          - GO_VOD_BRIDGE_IDLE_TIME=5
+        links:
+          - web:your-nextcloud-host.com # (reach Nextcloud container directly)
         devices:
           - /dev/dri:/dev/dri # VA-API (omit for NVENC)
         volumes:
-          - ncdata:/var/www/html:ro
+          - go-vod-cache:/cache
         # runtime: nvidia # (NVENC)
     ```
 
-    !!! info "Device and volume bindings"
-        In this example, the VA-API devices in `/dev/dri` are passed to the container, along with the Nextcloud data directory (as readonly). All volumes must be mounted at the same location as the Nextcloud container.
+    !!! info "Persistent keyframe cache (CACHE_DIR)"
+
+        go-vod caches extracted video keyframes and timeline hover storyboards
+        (thumbnail sprites + VTT) in `CACHE_DIR`, overriding `memories.vod.cachedir`.
+        Without a persistent volume (e.g. the `go-vod-cache` volume above, declared under top-level
+        `volumes:`), the cache is lost on every container restart and keyframes are re-extracted
+        from scratch, which is very slow for large videos.
 
     !!! question "What to set in `NEXTCLOUD_HOST`?"
-        The `NEXTCLOUD_HOST` environment variable must be set to the URL of your Nextcloud instance. If you are using a reverse proxy, you must set this to the URL of the reverse proxy. If you are using a self-signed certificate or http, you must also set `NEXTCLOUD_ALLOW_INSECURE=1`. This URL is used to download the transcoder binary and to connect to the Nextcloud instance.
+        The `NEXTCLOUD_HOST` environment variable must be set to the URL of your Nextcloud instance. If you are using a reverse proxy, you must set this to the URL of the reverse proxy. If you are using a self-signed certificate or http, you must also set `NEXTCLOUD_ALLOW_INSECURE=1`. This URL is used to download the transcoder binary and to connect to the Nextcloud instance. It is best to use a local address here if possible to allow high throughput video transfer
 
     !!! tip "Setup for NVENC"
         If you want to use NVENC instead of VA-API, uncomment the `runtime` line and remove the `devices` section above. You will need to install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) on your host. You may also need to switch to the CUDA scaler in the Memories admin panel.
@@ -76,6 +95,10 @@ NVIDIA GPUs support hardware transcoding using NVENC.
 1. Finally, turn on **enable external transcoder** in the admin panel. This will initiate a test of the transcoder and show the result.
 
 Your external transcoder should now be functional. You can check the transcoding logs by running `docker compose logs -f go-vod`.
+
+!!! tip "Multiple transcoders"
+
+    You can run multiple go-vod instances on separate hosts for more concurrency. List them all in the *connection addresses* field in the admin panel. Each client is sticky-routed to one server.
 
 !!! tip "Usage with Nextcloud AIO"
 
@@ -119,19 +142,16 @@ services:
 
 Memories ships with an internal transcoder binary that you can directly use. In this case, you must install the drivers and ffmpeg on the same host as Nextcloud, and Memories will automatically handle starting and communicating with go-vod. This is also the default setup when you enable transcoding without hardware acceleration.
 
+The internal transcoder connects back to Nextcloud over HTTP. The URL it uses is configured with `memories.vod.nc_url` in `config.php` (default `http://localhost:80`, also settable in the admin panel).
+
 !!! danger "Advanced usage only"
 
     In most cases, it is easier to use an external transcoder when you need hardware acceleration.
     The internal transcoder is only suitable for CPU transcoding or if you do not use Docker.
 
-!!! tip "NVENC"
-
-    These instructions mostly focus on VA-API. For NVENC, you may find further useful
-    pointers in [this](https://github.com/pulsejet/memories/blob/master/go-vod/build-ffmpeg-nvidia.sh) build script.
-
 ### Bare Metal
 
-If you are running Nextcloud on bare metal, you can install the drivers and ffmpeg directly on the host. If you are running nextcloud in a Virtual Magine or LXC container configuration, you will also need to pass through the hardware resource to the nextcloud machine. Some helpful guides can be found for [Proxmox VM](https://pve.proxmox.com/wiki/PCI_Passthrough) / [LXC Container](https://gist.github.com/packerdl/a4887c30c38a0225204f451103d82ac5?permalink_comment_id=4471564). 
+If you are running Nextcloud on bare metal, you can install the drivers and ffmpeg directly on the host. If you are running Nextcloud in a Virtual Machine or LXC container configuration, you will also need to pass through the hardware resource to the Nextcloud machine. Some helpful guides can be found for [Proxmox VM](https://pve.proxmox.com/wiki/PCI_Passthrough) / [LXC Container](https://gist.github.com/packerdl/a4887c30c38a0225204f451103d82ac5?permalink_comment_id=4471564). 
 
 On the Nextcloud machine, you will need to install the required drivers
 
@@ -168,6 +188,12 @@ In some cases, along with adding `www-data` to the appropriate groups, you may a
 sudo chmod 666 /dev/dri/renderD128
 ```
 
+!!! tip "Multiple GPUs"
+    If your host has multiple GPUs (e.g. an Intel iGPU alongside a discrete NVIDIA card),
+    the Intel card may show up as `/dev/dri/renderD129` instead of `renderD128`.
+    Set the correct render node in the admin settings (**HW Acceleration** →
+    **VA-API device path**) or `memories.vod.vaapi.device` in `config.php`.
+
 You can run a test using a sample video file to check if VA-API is working correctly for the `www-data` user:
 
 ```bash
@@ -187,11 +213,11 @@ sudo -u www-data \
 
 !!! warning "Beware of old ffmpeg and driver versions"
 
-    Some package repositories distribute old ffmpeg versions that do not support some modern hardware. (e.g., the VA-API driver installed by `apt` in the current debian image used by Nextcloud only supports up to 10th generation Intel Ice Lake CPUs). To ensure you have a compatible version, you may want to remove your existing ffmpeg version and build the drivers and ffmpeg from source.  [This script](https://github.com/pulsejet/memories/blob/master/go-vod/build-ffmpeg.sh) for VA-API or [this one](https://github.com/pulsejet/memories/blob/master/go-vod/build-ffmpeg-nvidia.sh) for NVENC might be useful.
+    Some package repositories distribute old ffmpeg versions that do not support some modern hardware. (e.g., the VA-API driver installed by `apt` in the current debian image used by Nextcloud only supports up to 10th generation Intel Ice Lake CPUs). To ensure you have a compatible version, you may want to remove your existing ffmpeg version and build the drivers and ffmpeg from source.
 
 ### Unraid
 
-On Unraid, you can follow [these steps](https://github.com/pulsejet/memories/issues/936) to set up hardware transcoding with an external trancoder.
+On Unraid, you can follow [these steps](https://github.com/pulsejet/memories/issues/936) to set up hardware transcoding with an external transcoder.
 
 1. Search for `go-vod` in community apps and click the link in the upper right to get results from DockerHub
 1. Select the option from `radialapps` and do a test install to generate a template
@@ -212,7 +238,7 @@ On TrueNAS Scale system, you can create a custom docker apps to setup an externa
    ```yaml
     networks:
       nextcloud-net:
-        external: True
+        external: true
         name: ix-nextcloud_default
     services:
       go-vod:
@@ -221,24 +247,25 @@ On TrueNAS Scale system, you can create a custom docker apps to setup an externa
         environment:
           - NEXTCLOUD_HOST=https://your.nextcloud.domain
           - NVIDIA_VISIBLE_DEVICES=all
+          - CACHE_DIR=/cache
         group_add:
           - 107
         image: radialapps/go-vod
-        init: True
+        init: true
         networks:
           - nextcloud-net
         restart: always
         volumes:
           - bind:
-              create_host_path: False
+              create_host_path: false
               propagation: rprivate
-            read_only: True
+            read_only: true
             source: /path/to/your/userdata
             target: /var/www/html/data
             type: bind
    ```
    Modify the YAML file as needed. i.e. read other sections for enabling NVENC.
-1. On nextcloud settings, navigate to Memories. Set bind address and connection address to go-vod:47788.
+1. On Nextcloud settings, navigate to Memories. Set the connection address to `go-vod:47788`.
 
 ### Docker
 
@@ -298,7 +325,7 @@ environment:
 
 ### Basic Steps
 
-If you have trouble with trancoding, try the following steps:
+If you have trouble with transcoding, try the following steps:
 
 1. Check the admin panel for any errors. It may be possible that Memories cannot connect to the transcoder or you have a go-vod version mismatch.
 
@@ -319,7 +346,7 @@ docker compose logs -f go-vod     # for docker-compose
 docker logs -f <container-name>   # if not using docker-compose
 ```
 
-When using the **internal transcoder**, the logs go to `/tmp/go-vod/<instance-id>.log`, where `<instance-id` is a unique ID for your Nextcloud instance that can be found in `config.php`. You can view them as illustrated below.
+When using the **internal transcoder**, the logs go to `<tempdir>/<instanceid>.log`, where `<tempdir>` is `memories.vod.tempdir` and `<instanceid>` is in `config.php`. You can view them as illustrated below.
 
 ```bash
 tail -f /tmp/go-vod/<instance-id>.log # bare metal

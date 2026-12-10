@@ -2,13 +2,113 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [Unreleased]
 
 - **Feature**: Import people from face regions embedded in files (e.g. digiKam), without face detection
+- **Feature**: Remember the selected video quality across playbacks ([#1856](https://github.com/pulsejet/memories/issues/1856))
 
+## [v11.1.4] - 2026-11-12
+
+- **Feature**: Option to run bundled VIPS in place for SELinux (`memories.vips.direct`) ([#1824](https://github.com/pulsejet/memories/issues/1824))
+- **Fix**: Video quality selector on Safari ([#1826](https://github.com/pulsejet/memories/issues/1826))
+- **Fix**: Sideways portrait videos with transpose enabled.
+- **Fix**: Direct streaming for rotated videos.
+- **Fix**: Auto video quality starts on the direct stream when available.
+- **Fix**: Exiftool timeouts and detection on some glibc systems ([#1814](https://github.com/pulsejet/memories/issues/1814))
+
+## [v11.1.2] - 2026-11-09
+
+- **Feature**: TLS client certificate (mTLS) support on Android ([#1169](https://github.com/pulsejet/memories/issues/1169))
+- **Feature**: Option to disable HDR display on Android ([#1796](https://github.com/pulsejet/memories/issues/1796))
+- **Fix**: Black or white screen on startup on Android ([#1796](https://github.com/pulsejet/memories/issues/1796))
+- **Fix**: System back button exiting the app on Android ([#1797](https://github.com/pulsejet/memories/issues/1797))
+- **Fix**: Name blocklist now applies to files as well as folders ([#1800](https://github.com/pulsejet/memories/issues/1800))
+- **Fix**: Failures with `open_basedir` restrictions ([#1806](https://github.com/pulsejet/memories/issues/1806))
+- Performance improvements for timeline, indexing, albums, tags and places.
+
+## [v11.0.2] - 2026-11-04
+
+- **Feature**: 2x faster reverse geocoding on MySQL.
+  - **Update**: MySQL setups must run `occ memories:places-setup --force` after update.
+- **Feature**: Bundled VIPS image decoder with Ultra-HDR, Samsung HDR and ICC profile support ([#1110](https://github.com/pulsejet/memories/issues/1110), [#1645](https://github.com/pulsejet/memories/issues/1645)).
+  - VIPS provider is enabled by default, and takes priority over Imagick/Imaginary.
+  - To update previews of existing photos, you can use "Refresh Metadata" after selecting photos from the UI.
+- **Feature**: Support for AVIF format via VIPS ([#1714](https://github.com/pulsejet/memories/issues/1714)).
+  - Existing AVIF and RAW files may need `occ maintenance:mimetype:update-db --repair-filecache` followed by `occ memories:index`.
+- **Feature**: Support for camera RAW formats via VIPS.
+  - RAW support is enabled by default.
+- **Feature**: Fully redesigned image editor backed by VIPS.
+  - VIPS is *required* for image editing support.
+- **Feature**: Image straightener in photo editor ([#1629](https://github.com/pulsejet/memories/issues/1629), [#1075](https://github.com/pulsejet/memories/issues/1075))
+- **Feature**: Support editing metadata of RAW files including stacked JPEG+RAW pairs ([#1222](https://github.com/pulsejet/memories/issues/1222)).
+- **Feature**: Direct streaming for HEVC / AV1 / VP9 videos with HLS-fMP4.
+- **Feature**: 25x faster storyboard rendering for video timeline previews.
+- **Feature**: 2x faster video start and seek with persistent file reads for the transcoder ([config options](https://memories.gallery/system-config/)).
+- **Feature**: High precision map markers setting ([#1701](https://github.com/pulsejet/memories/issues/1701))
+- **Feature**: Media management grant for silent local file operations on Android ([#1033](https://github.com/pulsejet/memories/pull/1033))
+- **Feature**: Option to skip delete confirmation in viewer ([#1687](https://github.com/pulsejet/memories/issues/1687), [#1689](https://github.com/pulsejet/memories/issues/1689), [#1246](https://github.com/pulsejet/memories/issues/1246))
+- **Feature**: GPU HDR tone mapping for NVENC with Jellyfin FFmpeg ([#1656](https://github.com/pulsejet/memories/issues/1656), [#1767](https://github.com/pulsejet/memories/pull/1767))
+- **Feature**: Directly scroll to a date in timeline by adding `#day/yyyy-mm-dd` to the URL.
+- **Feature**: Option to exclude MIME types from indexing (`memories.index.mime.blocklist`).
+- **Fix**: Green tint on full-size software-transcoded videos with older FFmpeg ([#1672](https://github.com/pulsejet/memories/issues/1672)).
+
+## [v10.2.0] - 2026-10-23
+
+- **Feature**: Trash view to restore or permanently delete photos ([#208](https://github.com/pulsejet/memories/issues/208))
+- **Feature**: Improved scrolling UX on mobile.
+- Performance improvements and bug fixes.
+
+## [v10.1.0] - 2026-10-14
+
+- **Feature**: Per-user setting to show photo filename on timeline ([#1557](https://github.com/pulsejet/memories/issues/1557))
+- **Feature**: Allow editing Live Photos with a copy ([#456](https://github.com/pulsejet/memories/issues/456))
+
+## [v10.0.1] - 2026-10-13
+
+- Hotfix release
+
+## [v10.0.0] - 2026-10-11
+
+- **Notice**: The next version of the Android app will be incomptible with older versions of Memories.
+- **Feature**: Support for PhotoSphere panorama viewing ([#931](https://github.com/pulsejet/memories/issues/931), [#1668](https://github.com/pulsejet/memories/issues/1668), [#1357](https://github.com/pulsejet/memories/pull/1357))
+- **Feature**: Scroll position preservation when navigating in the app.
+- **Feature**: Ability to directly jump to a day on Timeline from a memory.
+- **Feature**: Video transcoding now works with external and object storage.
+  - **Important**: Setups using Docker must add `links` to the `go-vod` container (see [docs](https://memories.gallery/hw-transcoding/#external-transcoder))
+- **Feature**: Direct play for browser-supported video codecs via codec detection.
+- **Feature**: Support multiple external transcoders with automatic load distribution.
+- **Feature**: File downloads are now resumable.
+- **Feature**: Allow admin and user to disable video autoplay ([#1230](https://github.com/pulsejet/memories/issues/1230))
+- **Feature**: Refresh metadata for selected photos ([#1095](https://github.com/pulsejet/memories/issues/1095))
+- **Fix**: Improved efficiency for indexing jobs ([#1315](https://github.com/pulsejet/memories/issues/1315))
+
+## [v9.0.1] - 2026-09-15
+
+- **Notice**: The next version of the Android app will be incomptible with older versions of Memories.
+- **Notice**: Requires Nextcloud 34 or later.
+- **Notice**: go-vod now caches extracted video keyframes in `CACHE_DIR` (`memories.vod.cachedir`). [External transcoder](https://memories.gallery/hw-transcoding/#external-transcoder) setups must mount a persistent volume for it.
+- **Notice**: Updated Planet DB is avilable.
+- **Feature**: Redesigned Viewer UX on mobile
+- **Feature**: Support zooming in on videos ([#1242](https://github.com/pulsejet/memories/issues/1242))
+- **Feature**: Timeline hover previews for videos (storyboards generated by go-vod)
+- **Feature**: Huawei Moving Picture support
+- **Feature**: Configurable location search provider for the metadata editor ([#1500](https://github.com/pulsejet/memories/issues/1500))
+- **Feature**: Geolocation for local photos on Android ([#1723](https://github.com/pulsejet/memories/issues/1723))
+- **Feature**: Upload selected local photos on Android ([#1505](https://github.com/pulsejet/memories/issues/1505), [#1640](https://github.com/pulsejet/memories/issues/1640))
+- **Feature**: Allow selecting map tile server ([#1702](https://github.com/pulsejet/memories/issues/1702), [#1534](https://github.com/pulsejet/memories/issues/1534))
+- **Feature**: Configurable VA-API device path for hardware transcoding ([#1658](https://github.com/pulsejet/memories/issues/1658))
 - **Fix**: Copied files are now immediately indexed
 - **Fix**: Improved and 20x faster planet database setup
-- **Feature**: Huawei Moving Picture support
+- **Fix**: Fix broken cover images on SQLite
+- **Fix**: Fix broken sidebar integration
+- **Fix**: Password protected link shares ([#1721](https://github.com/pulsejet/memories/pull/1721))
+- **Fix**: Allow self-signed CA on Android ([#1330](https://github.com/pulsejet/memories/pull/1330))
+- **Fix**: Video upload to public shares ([#1634](https://github.com/pulsejet/memories/issues/1634))
+- **Fix**: Google Takeout migration for long file names ([#1559](https://github.com/pulsejet/memories/issues/1559))
+- **Fix**: Face cover when person name matches a username ([#1692](https://github.com/pulsejet/memories/issues/1692))
+- **Fix**: Washed out HDR video transcoding ([#718](https://github.com/pulsejet/memories/issues/718), [#406](https://github.com/pulsejet/memories/issues/406), [#875](https://github.com/pulsejet/memories/issues/875), [#349](https://github.com/pulsejet/memories/issues/349), [#1465](https://github.com/pulsejet/memories/issues/1465))
+- **Dev**: Migrated to Vue 3
+- **Dev**: New extensive unit and e2e test suite
 
 ## [v8.0.0] - 2026-04-04
 

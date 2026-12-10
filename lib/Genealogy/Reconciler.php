@@ -434,8 +434,11 @@ final class Reconciler
                 continue;
             }
 
-            $xref = $xrefs[0];
+            $xref = $xrefs[0] ?? null;
             $personId = $candidates[0];
+            if (null === $xref) {
+                continue;
+            }
 
             if (isset($matched[$xref]) || isset($takenBy[$personId])) {
                 continue;
@@ -829,7 +832,7 @@ final class Reconciler
         ];
 
         foreach ($compare as $field => [$before, $after]) {
-            if (trim((string) $before) !== trim((string) $after)) {
+            if (trim($before) !== trim($after)) {
                 $changed[] = $field;
             }
         }

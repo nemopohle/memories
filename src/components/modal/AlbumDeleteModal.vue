@@ -13,72 +13,65 @@
     </span>
 
     <template #buttons>
-      <NcButton @click="save" class="button" type="error">
+      <NcButton @click="save" class="button" variant="error">
         {{ t('memories', 'Delete') }}
       </NcButton>
     </template>
   </Modal>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { computed, useTemplateRef } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
-import { showError } from '@nextcloud/dialogs';
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
-const NcTextField = () => import('@nextcloud/vue/dist/Components/NcTextField.js');
+import { showError } from '@services/utils/dialog';
+import NcButton from '@nextcloud/vue/components/NcButton';
 
 import Modal from './Modal.vue';
-import ModalMixin from './ModalMixin';
 
-import * as utils from '@services/utils';
+import { useModal } from '@services/modal';
+import { t } from '@services/l10n';
+import { isAbortError, useAbort } from '@services/utils/abort-vue';
+import * as utils from '@services/utils/common';
 import * as dav from '@services/dav';
 import client from '@services/dav/client';
 
-export default defineComponent({
+defineOptions({
   name: 'AlbumDeleteModal',
-  components: {
-    NcButton,
-    NcTextField,
-    Modal,
-  },
-
-  mixins: [ModalMixin],
-
-  emits: [],
-
-  computed: {
-    user() {
-      return this.$route.params.user;
-    },
-
-    name() {
-      return this.$route.params.name;
-    },
-
-    owned() {
-      return this.user === utils.uid;
-    },
-  },
-
-  methods: {
-    open() {
-      this.show = true;
-    },
-
-    cleanup() {
-      this.show = false;
-    },
-
-    async save() {
-      try {
-        await client.deleteFile(dav.getAlbumPath(this.user, this.name));
-        this.$router.push({ name: 'albums' });
-        this.close();
-      } catch (error) {
-        console.log(error);
-        showError(this.t('memories', 'Failed to delete {name}.', { name: this.name }));
-      }
-    },
-  },
 });
+
+const route = useRoute();
+const router = useRouter();
+const modal = useTemplateRef('modal');
+const { show, close } = useModal(modal);
+
+const user = computed(() => route.params.user?.toString());
+const name = computed(() => route.params.name?.toString());
+const owned = computed(() => user.value === utils.uid);
+const abort = useAbort();
+
+function open() {
+  show.value = true;
+}
+
+function cleanup() {
+  abort.abort();
+  show.value = false;
+}
+
+async function save() {
+  const signal = abort.renew();
+  try {
+    await client.deleteFile(dav.getAlbumPath(user.value, name.value), { signal });
+    signal.throwIfAborted();
+    await close();
+    await router.push({ name: 'albums-list' });
+  } catch (error) {
+    if (isAbortError(error)) return;
+    console.error(error);
+    showError(t('memories', 'Failed to delete {name}.', { name: name.value }));
+  }
+}
+
+defineExpose({ open });
 </script>

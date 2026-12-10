@@ -22,14 +22,17 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Controller;
 
+use OCA\Memories\AppInfo\Application;
 use OCA\Memories\Db\GenealogyQuery;
 use OCA\Memories\Exceptions;
 use OCA\Memories\Genealogy\ReconcileConflict;
 use OCA\Memories\Service\Genealogy;
 use OCA\Memories\Settings\SystemConfig;
 use OCA\Memories\Util;
+use OCP\AppFramework\ApiController;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\IRequest;
 
 /**
  * API for family trees.
@@ -38,15 +41,25 @@ use OCP\AppFramework\Http\Attribute\NoAdminRequired;
  * by asking {@see Genealogy} whether the current user may touch it. Hiding
  * the menu entry is not access control; this is.
  */
-final class GenealogyController extends GenericApiController
+final class GenealogyController extends ApiController
 {
+    public function __construct(
+        IRequest $request,
+        private Genealogy $genealogy,
+        private GenealogyQuery $genealogyQuery,
+        private SystemConfig $systemConfig,
+        private Util $util,
+    ) {
+        parent::__construct(Application::APPNAME, $request);
+    }
+
     /**
      * The archive folders the user could put a tree in.
      */
     #[NoAdminRequired]
     public function archives(): Http\Response
     {
-        return Util::guardEx(fn () => new Http\JSONResponse([
+        return $this->util->guardEx(fn () => new Http\JSONResponse([
             'archives' => $this->service()->getArchives(),
         ], Http::STATUS_OK));
     }
@@ -57,7 +70,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function trees(): Http\Response
     {
-        return Util::guardEx(fn () => new Http\JSONResponse([
+        return $this->util->guardEx(fn () => new Http\JSONResponse([
             'trees' => $this->service()->getTrees(),
         ], Http::STATUS_OK));
     }
@@ -68,7 +81,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function createTree(string $name = '', int $folderId = 0): Http\Response
     {
-        return Util::guardEx(function () use ($name, $folderId) {
+        return $this->util->guardEx(function () use ($name, $folderId) {
             $archive = $this->service()->assertArchiveWritable($folderId);
 
             $name = trim($name) ?: $archive['name'];
@@ -84,7 +97,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function updateTree(int $id, string $name = ''): Http\Response
     {
-        return Util::guardEx(function () use ($id, $name) {
+        return $this->util->guardEx(function () use ($id, $name) {
             $this->service()->assertWrite($id);
 
             if ('' === trim($name)) {
@@ -103,7 +116,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function deleteTree(int $id): Http\Response
     {
-        return Util::guardEx(function () use ($id) {
+        return $this->util->guardEx(function () use ($id) {
             $this->service()->assertWrite($id);
             $this->query()->deleteTree($id);
 
@@ -121,7 +134,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function graph(int $id, int $root = 0, int $up = 4, int $down = 4): Http\Response
     {
-        return Util::guardEx(function () use ($id, $root, $up, $down) {
+        return $this->util->guardEx(function () use ($id, $root, $up, $down) {
             $tree = $this->service()->assertRead($id);
 
             // A root from another tree would leak which people exist there
@@ -161,7 +174,7 @@ final class GenealogyController extends GenericApiController
         int $limit = 100,
         bool $suggest = false,
     ): Http\Response {
-        return Util::guardEx(function () use ($id, $filter, $search, $offset, $limit, $suggest) {
+        return $this->util->guardEx(function () use ($id, $filter, $search, $offset, $limit, $suggest) {
             $this->service()->assertRead($id);
 
             if (!\in_array($filter, ['all', 'unmapped', 'mapped', 'inactive'], true)) {
@@ -185,7 +198,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function person(int $id): Http\Response
     {
-        return Util::guardEx(function () use ($id) {
+        return $this->util->guardEx(function () use ($id) {
             ['person' => $person, 'tree' => $tree] = $this->service()->assertPerson($id);
 
             return new Http\JSONResponse(['person' => $person, 'tree' => $tree], Http::STATUS_OK);
@@ -198,7 +211,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function memoriesPeople(): Http\Response
     {
-        return Util::guardEx(fn () => new Http\JSONResponse([
+        return $this->util->guardEx(fn () => new Http\JSONResponse([
             'people' => $this->service()->getMemoriesPeople(),
         ], Http::STATUS_OK));
     }
@@ -209,7 +222,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function setMapping(int $id, string $backend = '', string $clusterId = ''): Http\Response
     {
-        return Util::guardEx(function () use ($id, $backend, $clusterId) {
+        return $this->util->guardEx(function () use ($id, $backend, $clusterId) {
             if ('' === $backend || '' === $clusterId) {
                 throw Exceptions::MissingParameter('backend and clusterId');
             }
@@ -226,7 +239,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function deleteMapping(int $id): Http\Response
     {
-        return Util::guardEx(function () use ($id) {
+        return $this->util->guardEx(function () use ($id) {
             $this->service()->deleteMapping($id);
 
             return new Http\JSONResponse($this->query()->getPerson($id), Http::STATUS_OK);
@@ -241,7 +254,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function import(int $id): Http\Response
     {
-        return Util::guardEx(function () use ($id) {
+        return $this->util->guardEx(function () use ($id) {
             $file = $this->request->getUploadedFile('file');
 
             if (!\is_array($file) || !isset($file['tmp_name'])) {
@@ -272,7 +285,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function applyImport(int $id): Http\Response
     {
-        return Util::guardEx(fn () => new Http\JSONResponse(
+        return $this->util->guardEx(fn () => new Http\JSONResponse(
             $this->service()->applyImport($id),
             Http::STATUS_OK,
         ));
@@ -284,7 +297,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function cancelImport(int $id): Http\Response
     {
-        return Util::guardEx(function () use ($id) {
+        return $this->util->guardEx(function () use ($id) {
             $this->service()->cancelImport($id);
 
             return new Http\JSONResponse([], Http::STATUS_OK);
@@ -297,7 +310,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function imports(int $id): Http\Response
     {
-        return Util::guardEx(function () use ($id) {
+        return $this->util->guardEx(function () use ($id) {
             $this->service()->assertRead($id);
 
             return new Http\JSONResponse([
@@ -312,7 +325,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function conflicts(int $id, string $status = 'open'): Http\Response
     {
-        return Util::guardEx(function () use ($id, $status) {
+        return $this->util->guardEx(function () use ($id, $status) {
             $this->service()->assertRead($id);
 
             $conflicts = $this->query()->listConflicts($id, $status);
@@ -353,7 +366,7 @@ final class GenealogyController extends GenericApiController
     #[NoAdminRequired]
     public function resolveConflict(int $id, string $action = '', int $target = 0): Http\Response
     {
-        return Util::guardEx(function () use ($id, $action, $target) {
+        return $this->util->guardEx(function () use ($id, $action, $target) {
             $conflict = $this->query()->getConflict($id)
                 ?? throw Exceptions::NotFound("conflict {$id}");
 
@@ -377,7 +390,7 @@ final class GenealogyController extends GenericApiController
 
                     // The older person survives, because that is the one a
                     // photo mapping is hanging off.
-                    Util::transaction(fn () => $this->query()->mergePeople($target, $conflict['person_id']));
+                    $this->util->transaction(fn () => $this->query()->mergePeople($target, $conflict['person_id']));
 
                     break;
 
@@ -398,7 +411,7 @@ final class GenealogyController extends GenericApiController
                     throw Exceptions::BadRequest("Unknown action '{$action}'");
             }
 
-            $this->query()->resolveConflict($id, 'separate' === $action ? 'ignored' : 'resolved', Util::getUID());
+            $this->query()->resolveConflict($id, 'separate' === $action ? 'ignored' : 'resolved', $this->util->getUID());
 
             return new Http\JSONResponse([], Http::STATUS_OK);
         });
@@ -412,15 +425,15 @@ final class GenealogyController extends GenericApiController
      */
     private function service(): Genealogy
     {
-        if (!SystemConfig::get('memories.genealogy.enabled')) {
+        if (!$this->systemConfig->get('memories.genealogy.enabled')) {
             throw Exceptions::NotEnabled('Genealogy');
         }
 
-        return \OC::$server->get(Genealogy::class);
+        return $this->genealogy;
     }
 
     private function query(): GenealogyQuery
     {
-        return \OC::$server->get(GenealogyQuery::class);
+        return $this->genealogyQuery;
     }
 }

@@ -1,5 +1,5 @@
 <template>
-  <div class="admin-section">
+  <div v-if="systemConfig" class="admin-section">
     <h2>{{ $options.title }}</h2>
 
     {{
@@ -10,13 +10,13 @@
     }}
 
     <NcCheckboxRadioSwitch
-      :checked.sync="config['memories.genealogy.enabled']"
+      v-model="systemConfig['memories.genealogy.enabled']"
       type="switch"
-      @update:checked="update('memories.genealogy.enabled')"
+      @update:model-value="update('memories.genealogy.enabled')"
       >{{ t('memories', 'Enable family trees') }}
     </NcCheckboxRadioSwitch>
 
-    <template v-if="config['memories.genealogy.enabled']">
+    <template v-if="systemConfig['memories.genealogy.enabled']">
       {{
         t(
           'memories',
@@ -48,16 +48,18 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import NcNoteCard from '@nextcloud/vue/components/NcNoteCard';
+import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch';
 
-import { translate as t } from '@services/l10n';
+import { t } from '@services/l10n';
 
-import AdminMixin from '../AdminMixin';
+import { useAdminContext } from '../admin-context';
 
-export default defineComponent({
+defineOptions({
   name: 'Genealogy',
   title: t('memories', 'Family tree'),
-  mixins: [AdminMixin],
 });
+
+const { systemConfig, update } = useAdminContext();
 </script>

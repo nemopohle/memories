@@ -1,28 +1,28 @@
 <template>
   <component
-    :is="link ? 'router-link' : 'div'"
+    :is="link && !placeholder ? 'router-link' : 'div'"
     draggable="false"
-    tabindex="1"
+    :tabindex="placeholder ? -1 : 1"
     :aria-label="title"
     class="cluster fill-block"
-    :class="{ error }"
+    :class="{ error, placeholder }"
     :to="target"
     @click="click"
   >
     <div class="count-bubble" v-if="counters && data.count">
-      <NcCounterBubble> {{ data.count }} </NcCounterBubble>
+      <NcCounterBubble :count="data.count" />
     </div>
     <div class="name">
-      <div class="title">{{ title }}</div>
+      <div class="title" v-if="title">{{ title }}</div>
       <div class="subtitle" v-if="subtitle">{{ subtitle }}</div>
     </div>
 
     <div class="previews fill-block" ref="previews" @click="clickPreview">
-      <div class="img-outer" :class="{ plus }">
+      <div class="img-outer" :class="{ plus, 'ph-shimmer': placeholder }" :style="imgOuterStyle">
         <XImg
+          v-if="previewUrl"
           draggable="false"
           class="fill-block"
-          :class="{ error }"
           :key="data.cluster_id"
           :src="previewUrl"
           :svg-tag="plus"
@@ -34,93 +34,93 @@
   </component>
 </template>
 
-<script lang="ts">
-import Vue, { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed } from 'vue';
 
-import NcCounterBubble from '@nextcloud/vue/dist/Components/NcCounterBubble.js';
+import NcCounterBubble from '@nextcloud/vue/components/NcCounterBubble';
+import XImg from '@components/frame/XImg.vue';
 
 import errorsvg from '@assets/error.svg';
 import plussvg from '@assets/plus.svg';
 
 import * as nativex from '@native';
-import * as utils from '@services/utils';
 import * as dav from '@services/dav';
 
 import type { ICluster } from '@typings';
 
-export default defineComponent({
+defineOptions({
   name: 'Cluster',
-  components: {
-    NcCounterBubble,
-  },
-
-  props: {
-    data: {
-      type: Object as PropType<ICluster>,
-      required: true,
-    },
-    link: {
-      type: Boolean,
-      default: true,
-    },
-    counters: {
-      type: Boolean,
-      default: true,
-    },
-  },
-
-  emits: {
-    click: (item: ICluster) => true,
-  },
-
-  computed: {
-    previewUrl() {
-      if (this.error) return errorsvg;
-      if (this.plus) return plussvg;
-      return dav.getClusterPreview(this.data);
-    },
-
-    title() {
-      return this.data.display_name || this.data.name;
-    },
-
-    subtitle() {
-      if (dav.clusterIs.album(this.data)) {
-        return dav.getAlbumSubtitle(this.data);
-      }
-
-      return String();
-    },
-
-    plus() {
-      return this.data.cluster_type === 'plus';
-    },
-
-    /** Target URL to navigate to */
-    target() {
-      if (!this.link || this.plus) return {};
-      return dav.getClusterLinkTarget(this.data);
-    },
-
-    error() {
-      return !!this.data.previewError || (dav.clusterIs.album(this.data) && this.data.last_added_photo <= 0);
-    },
-  },
-
-  methods: {
-    failed() {
-      Vue.set(this.data, 'previewError', true);
-    },
-
-    click() {
-      this.$emit('click', this.data);
-    },
-
-    clickPreview() {
-      nativex.playTouchSound();
-    },
-  },
 });
+
+const props = withDefaults(
+  defineProps<{
+    data: ICluster;
+    link?: boolean;
+    counters?: boolean;
+  }>(),
+  {
+    link: true,
+    counters: true,
+  },
+);
+
+const emit = defineEmits<{
+  click: [item: ICluster];
+}>();
+
+const previewUrl = computed(() => {
+  if (placeholder.value) return String();
+  if (error.value) return errorsvg;
+  if (plus.value) return plussvg;
+  return dav.getClusterPreview(props.data);
+});
+
+const title = computed(() => {
+  return props.data.display_name || props.data.name;
+});
+
+const subtitle = computed(() => {
+  if (dav.clusterIs.album(props.data)) {
+    return dav.getAlbumSubtitle(props.data);
+  }
+
+  return String();
+});
+
+const plus = computed(() => {
+  return props.data.cluster_type === 'plus';
+});
+
+/** Target URL to navigate to */
+const target = computed(() => {
+  if (!props.link || plus.value) return {};
+  return dav.getClusterLinkTarget(props.data);
+});
+
+const error = computed(() => {
+  return !!props.data.previewError || (dav.clusterIs.album(props.data) && props.data.last_added_photo <= 0);
+});
+
+const placeholder = computed(() => {
+  return props.data.cluster_type === 'placeholder';
+});
+
+const imgOuterStyle = computed(() => {
+  const idx = props.data.cluster_id as number;
+  return placeholder.value ? { animationDelay: `${idx * 0.1}s` } : {};
+});
+
+function failed() {
+  props.data.previewError = true;
+}
+
+function click() {
+  emit('click', props.data);
+}
+
+function clickPreview() {
+  nativex.playTouchSound();
+}
 </script>
 
 <style lang="scss" scoped>
@@ -132,7 +132,7 @@ img {
 
 .cluster {
   // Get rid of color of the bubble
-  .count-bubble :deep .counter-bubble__counter {
+  .count-bubble :deep(.counter-bubble__counter) {
     color: unset !important;
   }
 
@@ -161,6 +161,7 @@ $namemargin: 10px;
   // multiline ellipsis
   > .title {
     display: -webkit-box;
+    line-clamp: 5;
     -webkit-line-clamp: 5;
     -webkit-box-orient: vertical;
     overflow: hidden;
@@ -182,6 +183,7 @@ $namemargin: 10px;
     color: unset;
 
     > .title {
+      line-clamp: 2;
       -webkit-line-clamp: 2;
     }
   }
@@ -202,7 +204,7 @@ $namemargin: 10px;
     }
 
     > .subtitle {
-      color: var(--color-text-lighter);
+      color: var(--color-text-maxcontrast);
     }
   }
 
@@ -275,9 +277,14 @@ $namemargin: 10px;
       background-color: var(--color-primary-element-light);
       color: var(--color-primary);
 
-      :deep svg {
+      :deep(svg) {
         cursor: pointer;
       }
+    }
+
+    &.ph-shimmer {
+      pointer-events: none;
+      cursor: default;
     }
 
     > img {

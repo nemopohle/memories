@@ -7,6 +7,7 @@ import { API } from '@services/API';
 import { translate as t } from '@services/l10n';
 
 import type { ICluster } from '@typings';
+import type { AbortOpts } from '@services/utils/abort';
 
 export interface ITag {
   id: number;
@@ -19,8 +20,9 @@ export interface ITag {
 /**
  * Get list of tags.
  */
-export async function getTags() {
-  const tags = (await axios.get<ICluster[]>(API.TAG_LIST())).data;
+export async function getTags(opts?: AbortOpts) {
+  const signal = opts?.signal;
+  const tags = (await axios.get<ICluster[]>(API.TAG_LIST(), { signal })).data;
 
   // Translate tag names
   tags.forEach((tag) => (tag.display_name = t('recognize', tag.name)));
@@ -59,7 +61,7 @@ export async function createTag(tag: ITag): Promise<ITag> {
     }
 
     throw new Error(t('memories', 'No content-location header found'));
-  } catch (error) {
+  } catch (error: any) {
     if (error?.status === 409) {
       // Tag already exists. Now this may happen e.g. if the tag isn't
       // assignable or visible to the user and cause problems later.
@@ -81,19 +83,5 @@ export async function createTag(tag: ITag): Promise<ITag> {
  * https://github.com/nextcloud/server/blob/9a7e2b15580578b4de3eb36808dc466a9fd6b976/apps/systemtags/src/utils.ts#L36C1-L55C2
  */
 function parseIdFromLocation(url: string): number {
-  const queryPos = url.indexOf('?');
-  if (queryPos > 0) {
-    url = url.substring(0, queryPos);
-  }
-
-  const parts: string[] = url.split('/');
-  let result: string | undefined;
-  do {
-    result = parts[parts.length - 1];
-    parts.pop();
-    // note: first result can be empty when there is a trailing slash,
-    // so we take the part before that
-  } while (!result && parts.length > 0);
-
-  return Number(result);
+  return Number(url.split('?')[0].replace(/\/+$/, '').split('/').pop());
 }

@@ -2,7 +2,7 @@
   <aside class="person-detail" v-if="person">
     <div class="head">
       <h3>{{ person.name }}</h3>
-      <NcButton type="tertiary" :aria-label="t('memories', 'Close')" @click="$emit('close')">
+      <NcButton variant="tertiary" :aria-label="t('memories', 'Close')" @click="emit('close')">
         <template #icon><CloseIcon :size="20" /></template>
       </NcButton>
     </div>
@@ -15,7 +15,7 @@
 
       <div class="mapping" v-if="person.mapping">
         <div class="name">{{ person.mapping.cluster_name }}</div>
-        <NcButton type="secondary" @click="showMedia">
+        <NcButton variant="secondary" @click="showMedia">
           <template #icon><ImageIcon :size="18" /></template>
           {{ t('memories', 'Show media') }}
         </NcButton>
@@ -23,7 +23,7 @@
 
       <div class="mapping unmapped" v-else>
         <div class="name">{{ t('memories', 'No photos assigned') }}</div>
-        <NcButton v-if="tree && tree.writable" type="secondary" @click="$emit('assign', person)">
+        <NcButton v-if="tree && tree.writable" variant="secondary" @click="emit('assign', person)">
           {{ t('memories', 'Assign a person') }}
         </NcButton>
       </div>
@@ -68,7 +68,7 @@
         <div class="label">{{ group.label }}</div>
         <ul>
           <li v-for="relative of group.people" :key="relative.id">
-            <button type="button" class="relative" @click="$emit('focus', relative)">
+            <button type="button" class="relative" @click="emit('focus', relative)">
               {{ relative.name }}
               <span class="life" v-if="lifeOf(relative)">{{ lifeOf(relative) }}</span>
             </button>
@@ -78,19 +78,20 @@
     </div>
 
     <div class="footer">
-      <NcButton type="tertiary" @click="$emit('center', person)">
+      <NcButton variant="tertiary" @click="emit('center', person)">
         {{ t('memories', 'Centre the tree here') }}
       </NcButton>
     </div>
   </aside>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
 
-import { translate as t } from '@services/l10n';
+import { t } from '@services/l10n';
 import * as dav from '@services/dav';
 
 import type { IGenealogyFamily, IGenealogyPerson, ITree } from '@typings';
@@ -99,105 +100,104 @@ import CloseIcon from 'vue-material-design-icons/Close.vue';
 import ImageIcon from 'vue-material-design-icons/Image.vue';
 import AccountIcon from 'vue-material-design-icons/Account.vue';
 
-export default defineComponent({
+defineOptions({
   name: 'PersonDetail',
-
-  components: { NcButton, CloseIcon, AccountIcon, ImageIcon },
-
-  props: {
-    person: { type: Object as PropType<IGenealogyPerson | null>, default: null },
-    tree: { type: Object as PropType<ITree | null>, default: null },
-    /** Everybody currently in the graph, to resolve relations against */
-    people: { type: Array as PropType<IGenealogyPerson[]>, default: () => [] },
-    families: { type: Array as PropType<IGenealogyFamily[]>, default: () => [] },
-  },
-
-  emits: {
-    close: () => true,
-    center: (person: IGenealogyPerson) => true,
-    focus: (person: IGenealogyPerson) => true,
-    assign: (person: IGenealogyPerson) => true,
-  },
-
-  data: () => ({
-    portraitFailed: false,
-  }),
-
-  computed: {
-    byId(): Map<number, IGenealogyPerson> {
-      return new Map(this.people.map((p) => [p.id, p]));
-    },
-
-    portrait(): string | null {
-      const mapping = this.person?.mapping;
-      return mapping ? dav.personPortraitUrl(mapping.backend, mapping.cluster_id) : null;
-    },
-
-    /**
-     * Parents, partners, children and siblings of this person.
-     *
-     * Siblings are everybody who shares a family with them as a child, which
-     * is why half siblings appear here without needing a rule of their own.
-     */
-    relations(): { label: string; people: IGenealogyPerson[] }[] {
-      const person = this.person;
-      if (!person) return [];
-
-      const parents: number[] = [];
-      const partners: number[] = [];
-      const children: number[] = [];
-      const siblings: number[] = [];
-
-      for (const family of this.families) {
-        if (family.children.includes(person.id)) {
-          parents.push(...family.spouses);
-          siblings.push(...family.children.filter((id) => id !== person.id));
-        }
-
-        if (family.spouses.includes(person.id)) {
-          partners.push(...family.spouses.filter((id) => id !== person.id));
-          children.push(...family.children);
-        }
-      }
-
-      const resolve = (ids: number[]) =>
-        [...new Set(ids)]
-          .map((id) => this.byId.get(id))
-          .filter((p): p is IGenealogyPerson => !!p);
-
-      return [
-        { label: t('memories', 'Parents'), people: resolve(parents) },
-        { label: t('memories', 'Partners'), people: resolve(partners) },
-        { label: t('memories', 'Siblings'), people: resolve(siblings) },
-        { label: t('memories', 'Children'), people: resolve(children) },
-      ].filter((group) => group.people.length > 0);
-    },
-  },
-
-  watch: {
-    person() {
-      this.portraitFailed = false;
-    },
-  },
-
-  methods: {
-    t,
-
-    /** Open the Memories page of the person this one is mapped to. */
-    showMedia() {
-      const mapping = this.person?.mapping;
-      if (!mapping) return;
-
-      this.$router.push(dav.personRouteFor(mapping.backend, mapping.cluster_id, mapping.cluster_name));
-    },
-
-    lifeOf(person: IGenealogyPerson): string {
-      const birth = person.birth.y ?? '';
-      const death = person.death.y ?? '';
-      return birth || death ? `${birth} – ${death}` : '';
-    },
-  },
 });
+
+const props = withDefaults(
+  defineProps<{
+    person?: IGenealogyPerson | null;
+    tree?: ITree | null;
+    /** Everybody currently in the graph, to resolve relations against */
+    people?: IGenealogyPerson[];
+    families?: IGenealogyFamily[];
+  }>(),
+  {
+    person: null,
+    tree: null,
+    people: () => [],
+    families: () => [],
+  },
+);
+
+const emit = defineEmits<{
+  close: [];
+  center: [person: IGenealogyPerson];
+  focus: [person: IGenealogyPerson];
+  assign: [person: IGenealogyPerson];
+}>();
+
+const router = useRouter();
+
+const portraitFailed = ref(false);
+
+const byId = computed((): Map<number, IGenealogyPerson> => {
+  return new Map(props.people.map((p) => [p.id, p]));
+});
+
+const portrait = computed((): string | null => {
+  const mapping = props.person?.mapping;
+  return mapping ? dav.personPortraitUrl(mapping.backend, mapping.cluster_id) : null;
+});
+
+/**
+ * Parents, partners, children and siblings of this person.
+ *
+ * Siblings are everybody who shares a family with them as a child, which
+ * is why half siblings appear here without needing a rule of their own.
+ */
+const relations = computed((): { label: string; people: IGenealogyPerson[] }[] => {
+  const person = props.person;
+  if (!person) return [];
+
+  const parents: number[] = [];
+  const partners: number[] = [];
+  const children: number[] = [];
+  const siblings: number[] = [];
+
+  for (const family of props.families) {
+    if (family.children.includes(person.id)) {
+      parents.push(...family.spouses);
+      siblings.push(...family.children.filter((id) => id !== person.id));
+    }
+
+    if (family.spouses.includes(person.id)) {
+      partners.push(...family.spouses.filter((id) => id !== person.id));
+      children.push(...family.children);
+    }
+  }
+
+  const resolve = (ids: number[]) =>
+    [...new Set(ids)].map((id) => byId.value.get(id)).filter((p): p is IGenealogyPerson => !!p);
+
+  return [
+    { label: t('memories', 'Parents'), people: resolve(parents) },
+    { label: t('memories', 'Partners'), people: resolve(partners) },
+    { label: t('memories', 'Siblings'), people: resolve(siblings) },
+    { label: t('memories', 'Children'), people: resolve(children) },
+  ].filter((group) => group.people.length > 0);
+});
+
+watch(
+  () => props.person,
+  () => {
+    portraitFailed.value = false;
+  },
+);
+
+/** Open the Memories page of the person this one is mapped to. */
+function showMedia() {
+  const mapping = props.person?.mapping;
+  if (!mapping) return;
+
+  router.push(dav.personRouteFor(mapping.backend, mapping.cluster_id, mapping.cluster_name));
+}
+
+function lifeOf(person: IGenealogyPerson): string {
+  const birth = person.birth.y ?? '';
+  const death = person.death.y ?? '';
+  return birth || death ? `${birth} – ${death}` : '';
+}
 </script>
 
 <style lang="scss" scoped>

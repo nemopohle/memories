@@ -31,6 +31,7 @@ use OCA\Memories\Genealogy\GedcomParser;
 use OCA\Memories\Genealogy\MappingMatcher;
 use OCA\Memories\Genealogy\ReconcilePlan;
 use OCA\Memories\Genealogy\Reconciler;
+use OCA\Memories\Settings\SystemConfig;
 use OCA\Memories\Util;
 use OCP\Constants;
 use OCP\Files\AppData\IAppDataFactory;
@@ -66,6 +67,8 @@ final class Genealogy
     public function __construct(
         private GenealogyQuery $query,
         private IAppDataFactory $appDataFactory,
+        private SystemConfig $systemConfig,
+        private Util $util,
     ) {}
 
     // ---------------------------------------------------------- permissions
@@ -81,13 +84,13 @@ final class Genealogy
      */
     public function getArchives(): array
     {
-        $uid = Util::getUID();
-        $userFolder = Util::getUserFolder($uid);
+        $uid = $this->util->getUID();
+        $userFolder = $this->util->getUserFolder($uid);
 
         $archives = [];
         $seen = [];
 
-        foreach (Util::getTimelinePaths($uid) as $path) {
+        foreach ($this->systemConfig->getTimelinePaths($uid) as $path) {
             try {
                 $node = $userFolder->get($path);
             } catch (NotFoundException) {
@@ -295,7 +298,7 @@ final class Genealogy
             filename: $filename,
             checksum: hash('sha256', $content),
             filesize: $size,
-            uid: Util::getUID(),
+            uid: $this->util->getUID(),
             report: [
                 'header' => $doc->header,
                 'warnings' => \array_slice($doc->warnings, 0, 50),
@@ -340,7 +343,7 @@ final class Genealogy
         $content = $this->readStaged($importId);
         $doc = GedcomParser::parse($content);
 
-        $counts = Util::transaction(function () use ($import, $importId, $doc) {
+        $counts = $this->util->transaction(function () use ($import, $importId, $doc) {
             $plan = $this->plan($import['tree_id'], $doc);
 
             return $this->query->applyPlan($import['tree_id'], $importId, $doc, $plan);
@@ -494,7 +497,7 @@ final class Genealogy
             clusterId: $clusterId,
             clusterName: $name,
             source: 'auto' === $source ? 'auto' : 'manual',
-            uid: Util::getUID(),
+            uid: $this->util->getUID(),
         );
     }
 
@@ -585,7 +588,7 @@ final class Genealogy
      */
     private function folderFor(array $tree): ?Folder
     {
-        $nodes = Util::getUserFolder()->getById((int) $tree['folder_id']);
+        $nodes = $this->util->getUserFolder()->getById((int) $tree['folder_id']);
 
         foreach ($nodes as $node) {
             if ($node instanceof Folder && $node->isReadable()) {

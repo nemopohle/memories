@@ -4,21 +4,74 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Db;
 
+use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
 trait TimelineQueryCTE
 {
-    protected IDBConnection $connection;
+    use TimelineQueryBase;
+
+    /**
+     * Run a query referencing cte_folders, prepending the WITH clause as needed.
+     *
+     * Hidden folders are excluded unless the cteIncludeHidden parameter is set.
+     */
+    public function executeQueryWithCTEs(IQueryBuilder $query, string $psql = ''): \OCP\DB\IResult
+    {
+        $sql = empty($psql) ? $query->getSQL() : $psql;
+        $params = $query->getParameters();
+        $types = $query->getParameterTypes();
+
+        // Add WITH clause if needed
+        if (str_contains($sql, 'cte_folders')) {
+            $documents = CTEParams::isExcludeDocuments($query);
+            $CTE_SQL = CTEParams::isFoldersArchive($query)
+                ? $this->CTE_FOLDERS_ARCHIVE($documents)
+                : $this->CTE_FOLDERS(
+                    CTEParams::isIncludeHidden($query),
+                    CTEParams::getBlocklistCount($query),
+                    $documents,
+                );
+            $sql = $CTE_SQL.' '.$sql;
+        } elseif (str_contains($sql, 'cte_file_parents')) {
+            $CTE_SQL = $this->CTE_FILE_PARENTS();
+            $sql = $CTE_SQL.' '.$sql;
+        }
+
+        return $this->connection->executeQuery($sql, $params, $types);
+    }
+
+    /**
+     * @param int    $count number of bound :fnBlocklistN patterns
+     * @param string $alias table alias holding the name column
+     */
+    public function blocklistClause(int $count, string $alias): string
+    {
+        if (0 === $count) {
+            return '1 = 0';
+        }
+
+        $parts = [];
+        for ($i = 0; $i < $count; ++$i) {
+            $parts[] = "({$alias}.name LIKE :fnBlocklist{$i} ESCAPE :fnBlocklistEscape)";
+        }
+
+        return implode(' OR ', $parts);
+    }
 
     /**
      * CTE to get all files recursively in the given top folders
      * :topFolderIds - The top folders to get files from.
+     * :fnBlocklistN - File or folder name LIKE patterns to prune.
+     * :documentsFolder - Name of the Documents folder to prune (if $documents).
      *
-     * @param bool $hidden Whether to include files in hidden folders
-     *                     If the top folder is hidden, the files in it will still be returned
-     *                     Hidden files are marked as such in the "hidden" field
+     * @param bool $hidden         Whether to include files in hidden folders
+     *                             If the top folder is hidden, the files in it will still be returned
+     *                             Hidden files are marked as such in the "hidden" field
+     * @param int  $blocklistCount Number of blocklist patterns
+     * @param bool $documents      Whether to prune Documents folders
      */
-    protected function CTE_FOLDERS_ALL(bool $hidden): string
+    protected function CTE_FOLDERS_ALL(bool $hidden, int $blocklistCount, bool $documents = false): string
     {
         $provider = $this->connection->getDatabaseProvider();
 
@@ -26,26 +79,29 @@ trait TimelineQueryCTE
         $FOLDER_MIME_QUERY = "SELECT MAX(id) FROM *PREFIX*mimetypes WHERE mimetype = 'httpd/unix-directory'";
 
         // Select 1 if there is a file in the folder with the specified name
-        $SEL_FILE = static fn (string $name): string => "SELECT 1 FROM *PREFIX*filecache f2
+        $HAS_FILE = static fn (string $name): string => "SELECT 1 FROM *PREFIX*filecache f2
             WHERE (f2.parent = f.fileid)
             AND (f2.name = '{$name}')";
 
         // Check for nomedia and nomemories files
-        // Two separate subqueries can actually be faster here (upto 10x on MariaDB)
-        $SEL_NOMEDIA = $SEL_FILE('.nomedia');
-        $SEL_NOMEMORIES = $SEL_FILE('.nomemories');
-        $CLS_NOMEDIA = "NOT EXISTS ({$SEL_NOMEDIA}) AND NOT EXISTS ({$SEL_NOMEMORIES})";
+        // Two separate subqueries can actually be faster here (up to 10x on MariaDB)
+        $HAS_NOMEDIA = $HAS_FILE('.nomedia');
+        $HAS_NOMEMORIES = $HAS_FILE('.nomemories');
+        $CLS_NOMEDIA = "NOT EXISTS ({$HAS_NOMEDIA}) AND NOT EXISTS ({$HAS_NOMEMORIES})";
 
         // Whether to filter out hidden folders
         $CLS_HIDDEN_JOIN = $hidden ? '1 = 1' : "f.name NOT LIKE '.%'";
+
+        // Blocklisted names prune the whole subtree
+        $CLS_BLOCKLIST = $this->blocklistClause($blocklistCount, 'f');
 
         // Never descend into document folders (e.g. "Kernfamilie/Dokumente").
         // Scanned letters and postcards are regular JPEGs and stay in the
         // index for the Documents view, but they must not show up in the
         // timeline; excluding the subtree here keeps them out of every
-        // recursive query (timeline, folders, map, archive) at once.
-        // The value is bound in TimelineQueryDays::addSubfolderJoinParams.
-        $CLS_DOCUMENTS = 'f.name <> :documentsFolder';
+        // recursive timeline query (timeline, folders, map, archive) at once.
+        // Bound through CTEParams::setExcludeDocuments, which indexing skips.
+        $CLS_DOCUMENTS = $documents ? 'f.name <> :documentsFolder' : '1 = 1';
 
         // On MySQL or MariaDB, provide the hint to use the index
         // The index is not used sometimes since the table is unbalanced
@@ -60,8 +116,9 @@ trait TimelineQueryCTE
                 (0) AS hidden
             FROM *PREFIX*filecache f
             WHERE (
-                f.fileid IN (:topFolderIds) AND
-                {$CLS_NOMEDIA}
+                (f.fileid IN (:topFolderIds)) AND
+                ({$CLS_NOMEDIA}) AND
+                (NOT ({$CLS_BLOCKLIST}))
             )
 
             UNION ALL
@@ -78,7 +135,8 @@ trait TimelineQueryCTE
                     ({$CLS_DOCUMENTS})
                 )
             WHERE (
-                {$CLS_NOMEDIA}
+                ({$CLS_NOMEDIA}) AND
+                (NOT ({$CLS_BLOCKLIST}))
             )
         )";
     }
@@ -86,9 +144,11 @@ trait TimelineQueryCTE
     /**
      * CTE to get all folders recursively in the given top folders.
      *
-     * @param bool $hidden Whether to include files in hidden folders
+     * @param bool $hidden         Whether to include files in hidden folders
+     * @param int  $blocklistCount Number of blocklist patterns
+     * @param bool $documents      Whether to prune Documents folders
      */
-    protected function CTE_FOLDERS(bool $hidden): string
+    protected function CTE_FOLDERS(bool $hidden, int $blocklistCount, bool $documents = false): string
     {
         $CLS_HIDDEN = $hidden ? 'MIN(hidden)' : '0';
 
@@ -101,13 +161,15 @@ trait TimelineQueryCTE
                 fileid
         )";
 
-        return self::bundleCTEs([$this->CTE_FOLDERS_ALL($hidden), $cte]);
+        return self::bundleCTEs([$this->CTE_FOLDERS_ALL($hidden, $blocklistCount, $documents), $cte]);
     }
 
     /**
      * CTE to get all archive folders recursively in the given top folders.
+     *
+     * @param bool $documents Whether to prune Documents folders
      */
-    protected function CTE_FOLDERS_ARCHIVE(): string
+    protected function CTE_FOLDERS_ARCHIVE(bool $documents = false): string
     {
         $cte = "*PREFIX*cte_folders(fileid) AS (
             SELECT
@@ -124,10 +186,45 @@ trait TimelineQueryCTE
             FROM
                 *PREFIX*filecache f
             INNER JOIN *PREFIX*cte_folders c
-                ON (f.parent = c.fileid)
+                ON (
+                    f.parent = c.fileid AND
+                    f.mimetype = (
+                        SELECT MAX(id) FROM *PREFIX*mimetypes
+                        WHERE mimetype = 'httpd/unix-directory'
+                    )
+                )
         )";
 
-        return self::bundleCTEs([$this->CTE_FOLDERS_ALL(true), $cte]);
+        return self::bundleCTEs([$this->CTE_FOLDERS_ALL(true, 0, $documents), $cte]);
+    }
+
+    /**
+     * CTE to walk up the parents of a single file.
+     * :cteFileId - The fileid to start from (depth 0).
+     *
+     * Each row is one ancestor (depth 0 is the file itself).
+     * Recursion stops at parent -1 or after 48 steps.
+     */
+    protected function CTE_FILE_PARENTS(): string
+    {
+        $cte = '*PREFIX*cte_file_parents(fileid, parent, name, depth) AS (
+            SELECT f.fileid, f.parent, f.name, 0
+            FROM *PREFIX*filecache f
+            WHERE f.fileid = :cteFileId
+
+            UNION ALL
+
+            SELECT f.fileid, f.parent, f.name, c.depth + 1
+            FROM *PREFIX*filecache f
+            INNER JOIN *PREFIX*cte_file_parents c
+                ON (f.fileid = c.parent)
+            WHERE (
+                (c.parent <> -1) AND
+                (c.depth < 48)
+            )
+        )';
+
+        return self::bundleCTEs([$cte]);
     }
 
     /**

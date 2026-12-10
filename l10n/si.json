@@ -9,6 +9,7 @@
     "Share" : "බෙදාගන්න",
     "Favorite" : "ප්‍රියතම",
     "View in folder" : "බහාලුමේ බලන්න",
+    "Restore" : "ප්‍රතිෂ්ථාපනය",
     "Cancel" : "අවලංගු කරන්න",
     "General" : "සමාන්‍යය",
     "Account" : "ගිණුම",
@@ -30,12 +31,11 @@
     "Update" : "යාවත්කාල",
     "Loading …" : "පූරණය වෙමින් …",
     "Remove" : "ඉවත් කරන්න",
+    "OK" : "OK",
     "Home" : "මුල් පිටුව",
     "Upload files" : "ගොනු උඩුගත කරන්න",
+    "File name" : "ගොනුවේ නම",
     "Previous" : "පෙර",
-    "Undo" : "පෙරසේ",
-    "Value" : "අගය",
-    "Size" : "ප්‍රමාණය",
     "No" : "නැහැ",
     "Choose" : "තෝරන්න"
 },"pluralForm" :"nplurals=2; plural=(n != 1);"

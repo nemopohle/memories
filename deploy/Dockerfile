@@ -13,7 +13,6 @@ WORKDIR /src
 
 # Dependencies first, so they stay cached while only the code changes
 COPY package.json package-lock.json ./
-COPY patches ./patches
 RUN npm ci --no-audit --no-fund
 
 COPY . .

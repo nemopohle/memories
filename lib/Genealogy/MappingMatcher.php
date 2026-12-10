@@ -130,7 +130,7 @@ final class MappingMatcher
      * merely share a name are never connected automatically, however good
      * the string match looks.
      *
-     * @param list<array{confidence: string}> $suggestions
+     * @param list<array{confidence: string, ...}> $suggestions
      */
     public static function isAutoApplicable(array $suggestions): bool
     {
@@ -163,7 +163,7 @@ final class MappingMatcher
     }
 
     /**
-     * @param array{score: float, exact: bool} $candidate
+     * @param array{score: float, exact: bool, ...} $candidate
      */
     private static function confidence(
         array $candidate,

@@ -25,41 +25,67 @@ declare module '@typings' {
     heads: Map<number, IHeadRow>;
   }
 
-  /** Type of IRow (0 = head, 1 = photos) */
-  export type IRowType = 0 | 1;
+  export type IRowSavedState = {
+    size: number;
+    pct?: number;
+  };
 
-  export type IRow = {
+  /** Type of IRow (0 = head, 1 = photos) */
+  export type IRowType = IRow['type'];
+
+  type IRowBase = {
     /** Vue Recycler identifier */
-    id?: string;
+    id: string;
     /** Row ID from head */
     num: number;
-    /** Day ID */
-    dayId: number;
-    /** Refrence to day object */
-    day: IDay;
-    /** Type of row (0 = head, 1 = photos) */
-    type: IRowType;
-    /** Main list of photo items */
-    photos?: IPhoto[];
-
     /** Height in px of the row */
     size: number;
-    /** Count of placeholders to create */
-    pct?: number;
     /** Don't remove dom element */
     virtualSticky?: boolean;
   };
 
-  export type IHeadRow = IRow & {
-    /** Type of row */
+  export type IPhotoRow = IRowBase & {
+    /** Type of row (1 = photos) */
+    type: 1;
+    /** Day ID */
+    dayId: number;
+    /** Reference to day object */
+    day: IDay;
+    /** Main list of photo items (reactive) */
+    photos: IPhoto[];
+    /** Count of placeholders to create */
+    pct?: number;
+  };
+
+  export type IHeadRow = IRowBase & {
+    /** Type of row (0 = head) */
     type: 0;
+    /** Day ID */
+    dayId: number;
+    /** Reference to day object */
+    day: IDay;
     /** Title of the header */
     name?: string;
     /** Header is for a month instead of day */
     ismonth?: boolean;
-    /**  Boolean if the entire day is selected */
-    selected: boolean;
+    /** Reactive state */
+    state: {
+      /**  Boolean if the entire day is selected */
+      selected: boolean;
+    };
     /** Bigger header text */
     super?: string;
+  };
+
+  /** A timeline row, discriminated by `type` so templates narrow with v-if */
+  export type IRow = IHeadRow | IPhotoRow;
+
+  /** Shared mutable recycler geometry. */
+  export type IRecyclerState = {
+    scrollTop: number;
+    startOffset: number;
+    scrollerHeight: number;
+    scrollerWidth: number;
+    wrapperHeight: number;
   };
 }

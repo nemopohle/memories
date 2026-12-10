@@ -1,6 +1,6 @@
 <template>
-  <NcAppContent :allowSwipeNavigation="false">
-    <div class="outer fill-block" :class="{ show }">
+  <div class="native-auth">
+    <div class="card outer" :class="{ show }">
       <div class="title">
         <XImg class="img" :src="banner" :svg-tag="true" />
       </div>
@@ -17,17 +17,19 @@
       <div class="info" v-if="info">
         {{ info }} <br />
 
-        <NcButton @click="finish" class="button" type="primary">
+        <NcButton @click="finish" class="button" variant="primary">
           {{ t('memories', 'Continue to Memories') }}
         </NcButton>
       </div>
 
-      <NcButton @click="begin" class="button" v-if="info">
-        {{ t('memories', 'Choose again') }}
-      </NcButton>
-      <NcButton @click="begin" class="button" type="primary" v-else>
-        {{ t('memories', 'Click here to start') }}
-      </NcButton>
+      <div class="buttons">
+        <NcButton @click="begin" class="button" v-if="info">
+          {{ t('memories', 'Choose again') }}
+        </NcButton>
+        <NcButton @click="begin" class="button" variant="primary" v-else>
+          {{ t('memories', 'Click here to start') }}
+        </NcButton>
+      </div>
 
       <div class="footer">
         {{ t('memories', 'You can always change this later in settings') }}
@@ -38,111 +40,107 @@
         </span>
       </div>
     </div>
-  </NcAppContent>
+  </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 
-import NcAppContent from '@nextcloud/vue/dist/Components/NcAppContent.js';
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
+import XImg from '@components/frame/XImg.vue';
+import * as nativex from '@native';
 
-import UserConfig from '@mixins/UserConfig';
+import { setConfig } from '@services/user-config';
 
 import axios from '@nextcloud/axios';
 
 import banner from '@assets/banner.svg';
 
-import * as utils from '@services/utils';
+import { isAdmin } from '@services/utils/auth';
+import { chooseNcFolder } from '@services/utils/dialog';
 import { API } from '@services/API';
+import { t, n } from '@services/l10n';
 
 import type { IDay } from '@typings';
 
-export default defineComponent({
-  name: 'FirstStart',
-  components: {
-    NcAppContent,
-    NcButton,
-  },
+const error = ref('');
+const info = ref('');
+const show = ref(false);
+const chosenPath = ref('');
 
-  mixins: [UserConfig],
+async function begin() {
+  let path: string;
+  try {
+    path = await chooseNcFolder(t('memories', 'Choose the root of your timeline'));
+  } catch (e) {
+    console.warn('chooseNcFolder cancelled', e);
+    return;
+  }
 
-  data: () => ({
-    banner,
-    error: '',
-    info: '',
-    show: false,
-    chosenPath: '',
-  }),
+  // Get folder days
+  error.value = '';
+  info.value = '';
+  let data: IDay[];
+  try {
+    const url = API.Q(API.DAYS(), { folder: path, recursive: 1 });
+    const res = await axios.get<IDay[]>(url);
 
-  mounted() {
-    window.setTimeout(() => {
-      this.show = true;
-    }, 300);
-  },
+    // Check response
+    if (res.status !== 200) {
+      throw new Error(`Unexpected response code ${res.status}`);
+    }
 
-  computed: {
-    isAdmin(): boolean {
-      return utils.isAdmin;
-    },
-  },
+    data = res.data;
+  } catch (e) {
+    console.error(e);
+    error.value = t('memories', 'The selected folder does not seem to be valid. Try again.');
+    return;
+  }
 
-  methods: {
-    async begin() {
-      const path = await utils.chooseNcFolder(this.t('memories', 'Choose the root of your timeline'));
+  // Count total photos
+  const count = data.reduce((acc, day) => acc + day.count, 0);
+  info.value = n('memories', 'Found {n} item in {path}', 'Found {n} items in {path}', count, {
+    n: count,
+    path,
+  });
+  chosenPath.value = path;
 
-      // Get folder days
-      this.error = '';
-      this.info = '';
-      const url = API.Q(API.DAYS(), { folder: path, recursive: 1 });
-      const res = await axios.get<IDay[]>(url);
+  // Check if nothing was found
+  if (count === 0) {
+    error.value =
+      t('memories', 'No photos were found in the selected folder.') +
+      '\n' +
+      t('memories', 'This can happen because your media is still indexing.');
 
-      // Check response
-      if (res.status !== 200) {
-        this.error = this.t('memories', 'The selected folder does not seem to be valid. Try again.');
-        return;
-      }
+    if (isAdmin) {
+      error.value += '\n\n' + t('memories', 'Visit the admin panel to make sure Memories is configured correctly.');
+    }
+    return;
+  }
+}
 
-      // Count total photos
-      const n = res.data.reduce((acc, day) => acc + day.count, 0);
-      this.info = this.n('memories', 'Found {n} item in {path}', 'Found {n} items in {path}', n, {
-        n,
-        path,
-      });
-      this.chosenPath = path;
+async function finish() {
+  show.value = false;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await setConfig('timeline_path', chosenPath.value);
+}
 
-      // Check if nothing was found
-      if (n === 0) {
-        this.error =
-          this.t('memories', 'No photos were found in the selected folder.') +
-          '\n' +
-          this.t('memories', 'This can happen because your media is still indexing.');
+onMounted(() => {
+  nativex.setTheme('#174a7d', true);
+  document.getElementById('content')?.classList.add('no-margins');
+  window.setTimeout(() => {
+    show.value = true;
+  }, 300);
+});
 
-        if (this.isAdmin) {
-          this.error +=
-            '\n\n' + this.t('memories', 'Visit the admin panel to make sure Memories is configured correctly.');
-        }
-        return;
-      }
-    },
-
-    async finish() {
-      this.show = false;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      this.config.timeline_path = this.chosenPath;
-      await this.updateSetting('timeline_path', 'timelinePath');
-    },
-  },
+onBeforeUnmount(() => {
+  nativex.setTheme(); // restore server theme
+  document.getElementById('content')?.classList.remove('no-margins');
 });
 </script>
 
 <style lang="scss" scoped>
 .outer {
-  max-width: 450px;
-  margin: 0 auto;
-  padding: 20px;
-  text-align: center;
-
   transition: opacity 1s ease;
   opacity: 0;
   &.show {
@@ -150,43 +148,57 @@ export default defineComponent({
   }
 
   .title {
-    color: var(--color-primary);
-    font-size: 2.8em;
-    line-height: 1.1em;
-    font-family: cursive;
-    font-weight: 500;
-    margin-top: 10px;
-    margin-bottom: 20px;
-    width: 100%;
+    margin: 0 auto 16px;
+    color: #fff;
 
     > .img {
       margin: 0 auto;
-      width: 60vw;
-      max-width: 400px;
+      width: 172px;
+      max-width: 60vw;
     }
   }
 
+  .text {
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+
   .error {
-    color: red;
-    margin-top: 7px;
-    font-size: 0.8em;
-    line-height: 1.2em;
-    font-weight: 500;
+    color: #ffb4b4;
+    margin-top: 10px;
+    font-size: 13px;
+    line-height: 1.5;
+    font-weight: 600;
     white-space: pre-line;
   }
 
   .info {
-    margin-top: 10px;
+    margin-top: 14px;
     font-weight: bold;
+
+    .button {
+      margin: 12px auto 0;
+    }
   }
 
-  .button {
-    display: inline-block;
-    margin: 8px;
+  .buttons {
+    margin-top: 20px;
+
+    .button {
+      margin: 10px auto;
+    }
+  }
+
+  &:has(> .info) > .buttons {
+    margin-top: 8px;
   }
 
   .footer {
-    font-size: 0.8em;
+    margin-top: 20px;
+    font-size: 12.5px;
+    opacity: 0.75;
   }
 }
 </style>
+
+<style scoped src="../styles/native-auth.css"></style>

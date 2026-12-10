@@ -10,67 +10,63 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { computed, markRaw, ref } from 'vue';
+import { useRoute } from 'vue-router';
 
 import FolderTopMatter from './FolderTopMatter.vue';
 import ClusterTopMatter from './ClusterTopMatter.vue';
 import FaceTopMatter from './FaceTopMatter.vue';
 import AlbumTopMatter from './AlbumTopMatter.vue';
 import PlacesTopMatter from './PlacesTopMatter.vue';
+import TrashTopMatter from './TrashTopMatter.vue';
 
-import * as utils from '@services/utils';
+import initstate from '@services/init-state';
+import { routes } from '@services/router';
+import * as utils from '@services/utils/common';
 
-export default defineComponent({
+defineOptions({
   name: 'TopMatter',
-  components: {
-    FolderTopMatter,
-    ClusterTopMatter,
-    FaceTopMatter,
-    AlbumTopMatter,
-  },
-
-  data: () => ({
-    dynamicVisible: true,
-  }),
-
-  mounted() {
-    utils.bus.on('memories.recycler.scroll', this.onRecyclerScroll);
-  },
-
-  beforeUnmount() {
-    utils.bus.off('memories.recycler.scroll', this.onRecyclerScroll);
-  },
-
-  computed: {
-    currentmatter() {
-      switch (this.$route.name) {
-        case _m.routes.Folders.name:
-          return FolderTopMatter;
-        case _m.routes.FolderShare.name:
-          return this.initstate.shareType === 'folder' ? FolderTopMatter : null;
-        case _m.routes.Albums.name:
-          return AlbumTopMatter;
-        case _m.routes.Places.name:
-          return PlacesTopMatter;
-        case _m.routes.Tags.name:
-          return ClusterTopMatter;
-        case _m.routes.Recognize.name:
-        case _m.routes.FaceRecognition.name:
-        case _m.routes.XmpFaces.name:
-          return FaceTopMatter;
-        default:
-          return null;
-      }
-    },
-  },
-
-  methods: {
-    onRecyclerScroll({ dynTopMatterVisible }: utils.BusEvent['memories.recycler.scroll']) {
-      this.dynamicVisible = dynTopMatterVisible;
-    },
-  },
 });
+
+const route = useRoute();
+
+const dynamicVisible = ref(true);
+
+utils.useBus('memories.recycler.scroll', onRecyclerScroll);
+
+const currentmatter = computed(() => {
+  switch (route.name) {
+    case routes.Folders.name:
+      return markRaw(FolderTopMatter);
+    case routes.FolderShare.name:
+      return initstate.shareType === 'folder' ? markRaw(FolderTopMatter) : null;
+    case routes.AlbumsList.name:
+    case routes.Albums.name:
+      return markRaw(AlbumTopMatter);
+    case routes.PlacesList.name:
+    case routes.Places.name:
+      return markRaw(PlacesTopMatter);
+    case routes.TagsList.name:
+    case routes.Tags.name:
+      return markRaw(ClusterTopMatter);
+    case routes.Trash.name:
+      return markRaw(TrashTopMatter);
+    case routes.RecognizeList.name:
+    case routes.Recognize.name:
+    case routes.FaceRecognitionList.name:
+    case routes.FaceRecognition.name:
+    case routes.XmpFacesList.name:
+    case routes.XmpFaces.name:
+      return markRaw(FaceTopMatter);
+    default:
+      return null;
+  }
+});
+
+function onRecyclerScroll({ dynTopMatterVisible }: utils.BusEvent['memories.recycler.scroll']) {
+  dynamicVisible.value = dynTopMatterVisible;
+}
 </script>
 
 <style lang="scss" scoped>
@@ -99,7 +95,7 @@ export default defineComponent({
     vertical-align: middle;
   }
 
-  :deep .name {
+  :deep(.name) {
     overflow: hidden;
     text-overflow: ellipsis;
     padding-left: 10px;
@@ -111,11 +107,11 @@ export default defineComponent({
     flex-grow: 1;
   }
 
-  :deep button + .name {
+  :deep(button + .name) {
     padding-left: 0;
   }
 
-  :deep .right-actions {
+  :deep(.right-actions) {
     margin-right: 12px;
     z-index: 50;
     @media (max-width: 768px) {
@@ -135,7 +131,7 @@ export default defineComponent({
     }
   }
 
-  :deep button {
+  :deep(button) {
     display: inline-block;
   }
 }

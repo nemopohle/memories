@@ -1,67 +1,74 @@
 <template>
   <div class="cluster-hlist">
     <div class="title" v-if="title">
-      <div class="name">{{ title }}</div>
+      <div class="name">{{ props.title }}</div>
       <div class="action">
-        <router-link v-if="link" :to="link">{{ t('memories', 'View all') }}</router-link>
+        <router-link v-if="props.link" :to="props.link">{{ t('memories', 'View all') }}</router-link>
       </div>
     </div>
 
-    <div class="hlist hide-scrollbar">
-      <div
-        class="item cluster--rounded"
-        :class="{ 'cluster--circle': circle(item) }"
-        :key="item.cluster_id"
-        v-for="item of clusters"
-      >
-        <Cluster :data="item" :link="true" :counters="!routeIsExplore" />
-      </div>
-    </div>
+    <RecycleScroller
+      ref="recycler"
+      class="hlist hide-scrollbar"
+      direction="horizontal"
+      :items="props.clusters"
+      key-field="cluster_id"
+      :item-size="itemSize"
+      :skip-hover="true"
+      :style="{ height: `${listHeight}px` }"
+      :disable-transform="true"
+    >
+      <template #default="{ item }">
+        <div class="item cluster--rounded" :class="{ 'cluster--circle': props.circle }">
+          <Cluster :data="item" :link="true" :counters="!routeIs.Explore" />
+        </div>
+      </template>
+    </RecycleScroller>
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, useTemplateRef } from 'vue';
+import { RecycleScroller } from '@radialapps/vue-virtual-scroller';
 
-import Cluster from './frame/Cluster.vue';
+import { t } from '@services/l10n';
+import { useRouteIs } from '@services/route-is';
+import { useRouteState } from '@services/route-state';
+import { windowDims } from '@services/viewport';
+
+import Cluster from '@components/frame/Cluster.vue';
 
 import type { ICluster } from '@typings';
 
-export default defineComponent({
-  name: 'ClusterHList',
+const props = defineProps<{
+  stateKey: string;
+  clusters: ICluster[];
+  title?: string;
+  link?: string;
+  circle?: boolean;
+}>();
 
-  components: {
-    Cluster,
-  },
+const recycler = useTemplateRef<VueRecyclerType>('recycler');
+const routeIs = useRouteIs();
 
-  props: {
-    clusters: {
-      type: Array as PropType<ICluster[]>,
-      required: true,
-    },
-    title: {
-      type: String,
-      required: false,
-    },
-    link: {
-      type: String,
-      required: false,
-    },
-  },
-
-  methods: {
-    circle(cluster: ICluster): boolean {
-      switch (cluster.cluster_type) {
-        case 'recognize':
-        case 'facerecognition':
-        case 'xmpfaces':
-          return true;
-        default:
-          return false;
-      }
-    },
-  },
+useRouteState({
+  instance: props.stateKey,
+  scroll: { recycler },
 });
+
+const CLUSTER_SIZE = 140;
+const CLUSTER_SIZE_MOBILE = 120;
+const CIRCLE_HEIGHT = 176;
+const CIRCLE_HEIGHT_MOBILE = 152;
+const ITEM_GAP = 4; // 2px margin on each side
+
+const clusterSize = computed(() => (windowDims.isMobile ? CLUSTER_SIZE_MOBILE : CLUSTER_SIZE));
+const circleHeight = computed(() => (windowDims.isMobile ? CIRCLE_HEIGHT_MOBILE : CIRCLE_HEIGHT));
+
+const itemSize = computed(() => clusterSize.value + ITEM_GAP);
+const clusterWidth = computed(() => `${clusterSize.value}px`);
+const circleHeightPx = computed(() => `${circleHeight.value}px`);
+const listHeight = computed(() => (props.circle ? circleHeight.value : clusterSize.value));
 </script>
 
 <style lang="scss" scoped>
@@ -82,7 +89,7 @@ export default defineComponent({
     }
 
     > .action {
-      :deep a {
+      :deep(a) {
         font-size: 0.9em;
         color: var(--color-primary);
       }
@@ -90,49 +97,26 @@ export default defineComponent({
   }
 
   > .hlist {
-    $clusterSize: 140px;
-    $circleHeight: 176px;
-    $clusterSizeM: 120px;
-    $circleHeightM: 152px;
-
     width: 100%;
     padding: 0 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
 
-    @media (min-width: 769px) {
-      overflow: hidden;
-      display: grid;
-      grid-gap: 10px;
-      grid-template-columns: repeat(auto-fill, minmax(calc(min(50%, $clusterSize) - 5px), 1fr));
-
-      max-height: $clusterSize;
-      &:has(.cluster--circle) {
-        max-height: $circleHeight;
-      }
+    :deep(.vue-recycle-scroller__item-view) {
+      display: flex;
     }
 
-    @media (max-width: 768px) {
-      overflow-x: auto;
-      white-space: nowrap;
-    }
-
-    > .item {
-      display: inline-block;
+    .item {
+      flex: 1;
       margin: 0 2px;
       aspect-ratio: 1;
       position: relative;
 
-      width: $clusterSize;
-      @media (max-width: 768px) {
-        width: $clusterSizeM;
-      }
+      width: v-bind(clusterWidth);
 
       &.cluster--circle {
-        height: $circleHeight;
+        height: v-bind(circleHeightPx);
         aspect-ratio: unset;
-
-        @media (max-width: 768px) {
-          height: $circleHeightM; // font-size: 0.9em;
-        }
       }
     }
   }

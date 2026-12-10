@@ -12,13 +12,22 @@ declare module '@typings' {
     basename: string;
   };
 
+  export type IUploadNativeX = {
+    /** AUID of the local file (NativeX) */
+    auid: string;
+    /** Name to upload the file as */
+    filename: string;
+  };
+
   export type IDay = {
     /** Day ID */
     dayid: number;
     /** Number of photos in this day */
     count: number;
-    /** Rows in the day */
-    rows?: IRow[];
+    /** Photo rows in the day */
+    rows?: IPhotoRow[];
+    /** Saved row geometry for route restoration (client-only) */
+    savedRows?: IRowSavedState[];
     /** List of photos for this day */
     detail?: IPhoto[];
     /** This day has some local photos */
@@ -37,6 +46,8 @@ declare module '@typings' {
     key?: string;
     /** Etag from server */
     etag?: string;
+    /** Unix timestamp of last index */
+    indexed_at?: number;
     /** Base name of file */
     basename?: string;
     /** Mime type of file */
@@ -45,14 +56,20 @@ declare module '@typings' {
     flag: number;
     /** DayID from server */
     dayid: number;
+    /** DayID (real, dayid=monthid) */
+    dayid_real?: number;
     /** Width of full image */
     w?: number;
     /** Height of full image */
     h?: number;
     /** Live Photo identifier */
     liveid?: string;
+    /** Panorama type (see Exif::PANO_*) */
+    pano?: number;
     /** File owner display name */
     shared_by?: string;
+    /** File size in bytes */
+    size?: number;
 
     /** Grid display width px */
     dispW?: number;
@@ -69,6 +86,8 @@ declare module '@typings' {
     d?: IDay;
     /** Reference to exif object */
     imageInfo?: IImageInfo | null;
+    /** Trash info (trash view only) */
+    trashInfo?: ITrashInfo;
 
     /** Face detection ID */
     faceid?: number;
@@ -89,18 +108,27 @@ declare module '@typings' {
      */
     ishidden?: boolean;
 
-    /** AUID of file (optional, NativeX) */
+    /** AUID of file (client-computed) */
     auid?: string;
     /** BUID of file (optional, NativeX) */
     buid?: string;
+    /** MediaStore URI of file (optional, NativeX) */
+    local_uri?: string;
     /** Epoch of file (optional, NativeX) */
     epoch?: number;
+    /** Local copy matched by AUID/BUID (post-merge) */
+    local_photo?: IPhoto;
+    /** Local copy has a remote counterpart (local only) */
+    local_has_remote?: boolean;
 
     /** Date taken UTC value (lazy fetched) */
     datetaken?: number;
 
     /** Stacked RAW photos */
     stackraw?: IPhoto[];
+
+    /** Identical files hidden by de-duplication */
+    dups?: IPhoto[];
   };
 
   /** A file inside a "Dokumente" folder, as returned by the documents API. */
@@ -160,7 +188,9 @@ declare module '@typings' {
     ownername: string;
 
     filename?: string;
+    intimeline?: boolean;
     address?: string;
+    address_short?: string;
     tags?: { [id: string]: string };
 
     exif?: IExif;
@@ -219,4 +249,11 @@ declare module '@typings' {
     expiration: number | null;
     editable: number;
   };
+
+  export interface ITrashInfo {
+    /** Trash DAV path */
+    trashPath: string;
+    /** Original location before deletion */
+    origPath?: string;
+  }
 }

@@ -1,3 +1,5 @@
+import { markRaw, type Component, type DeepReadonly } from 'vue';
+
 import { translate as t } from '@services/l10n';
 
 import ImageMultiple from 'vue-material-design-icons/ImageMultiple.vue';
@@ -8,6 +10,7 @@ import FamilyTreeIcon from 'vue-material-design-icons/FamilyTree.vue';
 import Star from 'vue-material-design-icons/Star.vue';
 import AlbumIcon from 'vue-material-design-icons/ImageAlbum.vue';
 import ArchiveIcon from 'vue-material-design-icons/PackageDown.vue';
+import TrashIcon from 'vue-material-design-icons/Delete.vue';
 import CalendarIcon from 'vue-material-design-icons/Calendar.vue';
 import PeopleIcon from 'vue-material-design-icons/AccountBoxMultiple.vue';
 import MarkerIcon from 'vue-material-design-icons/MapMarker.vue';
@@ -15,17 +18,19 @@ import TagsIcon from 'vue-material-design-icons/Tag.vue';
 import MapIcon from 'vue-material-design-icons/Map.vue';
 import SearchIcon from 'vue-material-design-icons/Magnify.vue';
 
-import type { IConfig } from '@typings';
+import type { IConfig as IConfigMutable } from '@typings';
+
+type IConfig = DeepReadonly<IConfigMutable>;
 
 export type NavItem = {
-  /** Name of the route this item links to (see router.ts) */
+  /** Name of the route this item links to (see services/router.ts) */
   name: string;
   /** Human readable (translated) label */
   title: string;
   /** Icon component rendered through <component :is> */
-  icon: any;
+  icon: Component;
   /** Item is only shown if this is truthy (always shown when undefined) */
-  if?: any;
+  if?: unknown;
 };
 
 /**
@@ -90,90 +95,95 @@ export function navDefinition(config: IConfig): NavItem[] {
   return [
     {
       name: 'timeline',
-      icon: ImageMultiple,
+      icon: markRaw(ImageMultiple),
       title: t('memories', 'Timeline'),
     },
     {
       name: 'videos',
-      icon: VideoIcon,
+      icon: markRaw(VideoIcon),
       title: t('memories', 'Videos'),
     },
     {
       name: 'documents',
-      icon: DocumentIcon,
+      icon: markRaw(DocumentIcon),
       title: t('memories', 'Documents'),
     },
     {
       name: 'genealogy',
-      icon: FamilyTreeIcon,
+      icon: markRaw(FamilyTreeIcon),
       title: t('memories', 'Family tree'),
       if: config.genealogy_enabled,
     },
     {
       name: 'explore',
-      icon: SearchIcon,
+      icon: markRaw(SearchIcon),
       title: t('memories', 'Explore'),
     },
     {
       name: 'folders',
-      icon: FolderIcon,
+      icon: markRaw(FolderIcon),
       title: t('memories', 'Folders'),
     },
     {
       name: 'favorites',
-      icon: Star,
+      icon: markRaw(Star),
       title: t('memories', 'Favorites'),
     },
     {
-      name: 'albums',
-      icon: AlbumIcon,
+      name: 'albums-list',
+      icon: markRaw(AlbumIcon),
       title: t('memories', 'Albums'),
       if: config.albums_enabled,
     },
     {
-      name: 'recognize',
-      icon: PeopleIcon,
+      name: 'recognize-list',
+      icon: markRaw(PeopleIcon),
       title: recognize || '',
       if: recognize,
     },
     {
-      name: 'facerecognition',
-      icon: PeopleIcon,
+      name: 'facerecognition-list',
+      icon: markRaw(PeopleIcon),
       title: facerecognition || '',
       if: facerecognition,
     },
     {
-      name: 'xmpfaces',
-      icon: PeopleIcon,
+      name: 'xmpfaces-list',
+      icon: markRaw(PeopleIcon),
       title: xmpfaces || '',
       if: xmpfaces,
     },
     {
       name: 'archive',
-      icon: ArchiveIcon,
+      icon: markRaw(ArchiveIcon),
       title: t('memories', 'Archive'),
     },
     {
       name: 'thisday',
-      icon: CalendarIcon,
+      icon: markRaw(CalendarIcon),
       title: t('memories', 'On this day'),
     },
     {
-      name: 'places',
-      icon: MarkerIcon,
+      name: 'places-list',
+      icon: markRaw(MarkerIcon),
       title: t('memories', 'Places'),
       if: config.places_gis > 0,
     },
     {
       name: 'map',
-      icon: MapIcon,
+      icon: markRaw(MapIcon),
       title: t('memories', 'Map'),
     },
     {
-      name: 'tags',
-      icon: TagsIcon,
+      name: 'tags-list',
+      icon: markRaw(TagsIcon),
       title: t('memories', 'Tags'),
       if: config.systemtags_enabled,
+    },
+    {
+      name: 'trash',
+      icon: markRaw(TrashIcon),
+      title: t('memories', 'Trash'),
     },
   ];
 }

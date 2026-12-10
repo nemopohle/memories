@@ -10,7 +10,8 @@ use OCA\Memories\Genealogy\GedcomParser;
 use OCA\Memories\Genealogy\ReconcileConflict;
 use OCA\Memories\Genealogy\ReconcilePlan;
 use OCA\Memories\Genealogy\Reconciler;
-use PHPUnit\Framework\TestCase;
+use OCA\Memories\Tests\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The behaviour the whole feature stands or falls on: importing a GEDCOM a
@@ -18,12 +19,11 @@ use PHPUnit\Framework\TestCase;
  * mappings somebody built by hand survive.
  *
  * @internal
- *
- * @covers \OCA\Memories\Genealogy\ExistingPerson
- * @covers \OCA\Memories\Genealogy\ReconcileConflict
- * @covers \OCA\Memories\Genealogy\ReconcilePlan
- * @covers \OCA\Memories\Genealogy\Reconciler
  */
+#[CoversClass(ExistingPerson::class)]
+#[CoversClass(ReconcileConflict::class)]
+#[CoversClass(ReconcilePlan::class)]
+#[CoversClass(Reconciler::class)]
 final class GenealogyReconcilerTest extends TestCase
 {
     // ---------------------------------------------------------- first import
@@ -77,7 +77,7 @@ final class GenealogyReconcilerTest extends TestCase
 
         // Same internal person, so the mapping is untouched
         self::assertSame($karl, $plan->matched['P900']);
-        self::assertSame(17, $tree->mappings[$karl]);
+        self::assertSame(17, $tree->mappingOf($karl));
         self::assertTrue($tree->isActive($karl));
         self::assertSame('Karl Friedrich Pohle', $tree->nameOf($karl));
 
@@ -119,7 +119,7 @@ final class GenealogyReconcilerTest extends TestCase
         $plan = $tree->import(self::doc('v2.ged'));
 
         self::assertSame($anna, $plan->matched['P902']);
-        self::assertSame(88, $tree->mappings[$anna]);
+        self::assertSame(88, $tree->mappingOf($anna));
         self::assertContains('birth_date', $plan->changes['P902']);
     }
 
@@ -152,7 +152,7 @@ final class GenealogyReconcilerTest extends TestCase
 
         // The row is still there, and so is the mapping
         self::assertArrayHasKey($greta, $tree->people);
-        self::assertSame(41, $tree->mappings[$greta]);
+        self::assertSame(41, $tree->mappingOf($greta));
 
         // And the user is told, because a mapped person disappearing matters
         self::assertSame(
@@ -177,7 +177,7 @@ final class GenealogyReconcilerTest extends TestCase
 
         self::assertContains($greta, $plan->reactivated);
         self::assertTrue($tree->isActive($greta));
-        self::assertSame(41, $tree->mappings[$greta]);
+        self::assertSame(41, $tree->mappingOf($greta));
 
         // No second row was created for her
         self::assertSame([$greta], $tree->findAll('Greta Pohle'));
@@ -206,8 +206,8 @@ final class GenealogyReconcilerTest extends TestCase
         // names and identical birth dates
         self::assertSame($hamburg, $plan->matched['P900']);
         self::assertSame($bremen, $plan->matched['P907']);
-        self::assertSame(17, $tree->mappings[$hamburg]);
-        self::assertSame(99, $tree->mappings[$bremen]);
+        self::assertSame(17, $tree->mappingOf($hamburg));
+        self::assertSame(99, $tree->mappingOf($bremen));
     }
 
     public function testTheNameAloneIsNeverEnoughToMerge(): void
@@ -503,9 +503,9 @@ final class GenealogyReconcilerTest extends TestCase
         $tree = new TreeState();
         $tree->import(self::doc('v1.ged'));
 
-        $karl = $tree->find('Karl Pohle', 'Hamburg');
-        $peter = $tree->find('Peter Pohle');   // child of the second marriage
-        $hans = $tree->find('Hans Pohle');     // child of the first
+        $karl = $tree->get('Karl Pohle', 'Hamburg');
+        $peter = $tree->get('Peter Pohle');   // child of the second marriage
+        $hans = $tree->get('Hans Pohle');     // child of the first
 
         $tree->import(self::doc('v2.ged'));
 
@@ -523,8 +523,8 @@ final class GenealogyReconcilerTest extends TestCase
         $motherSide->import(self::doc('v1.ged'));
         $fatherSide->import(self::doc('v1.ged'));
 
-        $a = $motherSide->find('Karl Pohle', 'Hamburg');
-        $b = $fatherSide->find('Karl Pohle', 'Hamburg');
+        $a = $motherSide->get('Karl Pohle', 'Hamburg');
+        $b = $fatherSide->get('Karl Pohle', 'Hamburg');
 
         $motherSide->mappings[$a] = 17;
         $fatherSide->mappings[$b] = 17;
@@ -535,8 +535,8 @@ final class GenealogyReconcilerTest extends TestCase
 
         self::assertSame('Karl Friedrich Pohle', $motherSide->nameOf($a));
         self::assertSame('Karl Pohle', $fatherSide->nameOf($b));
-        self::assertSame(17, $motherSide->mappings[$a]);
-        self::assertSame(17, $fatherSide->mappings[$b]);
+        self::assertSame(17, $motherSide->mappingOf($a));
+        self::assertSame(17, $fatherSide->mappingOf($b));
     }
 
     // ------------------------------------------------------ mapping review
@@ -759,6 +759,17 @@ final class TreeState
     public function isActive(int $id): bool
     {
         return (bool) ($this->people[$id]['active'] ?? false);
+    }
+
+    public function mappingOf(int $id): ?int
+    {
+        return $this->mappings[$id] ?? null;
+    }
+
+    /** Like find(), for people the test expects to exist. */
+    public function get(string $name, string $birthPlace = ''): int
+    {
+        return $this->find($name, $birthPlace) ?? throw new \RuntimeException("{$name} not found");
     }
 
     public function nameOf(int $id): string

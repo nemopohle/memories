@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace OCA\Memories\Tests\Unit;
 
 use OCA\Memories\Service\XmpFaces;
-use PHPUnit\Framework\TestCase;
+use OCA\Memories\Tests\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * @internal
- *
- * @covers \OCA\Memories\Service\XmpFaces
  */
+#[CoversClass(XmpFaces::class)]
 final class XmpFacesTest extends TestCase
 {
     public function testNoMetadataAtAll(): void

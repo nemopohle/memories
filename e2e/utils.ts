@@ -3,7 +3,7 @@ import XMLBuilder from 'fast-xml-builder';
 import { request } from '@playwright/test';
 import type { APIRequestContext, Browser, Page } from '@playwright/test';
 import type { IImageInfo } from '@typings';
-import { appUrl, baseUrl, bootstrap, e2eHeaders, teardown, username, psub } from './navigation';
+import { baseUrl, bootstrap, buildUrl, e2eHeaders, teardown, username, psub } from './navigation';
 
 const xmlParser = new XMLParser({
   removeNSPrefix: true,
@@ -16,9 +16,26 @@ const xmlBuilder = new XMLBuilder({
   suppressEmptyNode: true,
 });
 
+export type TrashEntry = {
+  href: string;
+  fileid: number;
+  originalLocation: string;
+};
+
 // WebDAV and API client for e2e tests.
 export class DavClient {
   constructor(private request: APIRequestContext) {}
+
+  // Raw WebDAV request without the default e2e headers.
+  private async fetch(davPath: string, method: string, headers: Record<string, string>, body?: string) {
+    const cleanPath = DavClient.encodeDavPath(davPath);
+    const res = await this.request.fetch(`${baseUrl}/remote.php/dav/${cleanPath}`, {
+      method,
+      headers,
+      ...(body ? { data: body } : {}),
+    });
+    return { status: res.status(), text: await res.text() };
+  }
 
   // Delete the collection or file at the given path relative to the DAV root
   // using WebDAV DELETE, e.g. `photos/${username}/albums/${albumName}`.
@@ -58,11 +75,7 @@ export class DavClient {
 
   // Get props via WebDAV PROPFIND on the given path relative to the DAV root,
   // e.g. `files/${username}/Photos/test.jpg`. Returns the list of found props.
-  async propfind(
-    davPath: string,
-    props: Record<string, string>,
-    depth: number | 'infinity' = 0,
-  ): Promise<any[]> {
+  async propfind(davPath: string, props: Record<string, string>, depth: number | 'infinity' = 0): Promise<any[]> {
     const cleanPath = DavClient.encodeDavPath(davPath);
     const res = await this.request.fetch(`${baseUrl}/remote.php/dav/${cleanPath}`, {
       method: 'PROPFIND',
@@ -149,6 +162,23 @@ export class DavClient {
     }
   }
 
+  // Upload file content to the given user file path using WebDAV PUT.
+  async putFile(targetPath: string, data: Buffer | string, contentType = 'application/octet-stream'): Promise<void> {
+    const cleanPath = DavClient.encodeDavPath(`files/${username}/${targetPath.replace(/^\/+/, '')}`);
+
+    const res = await this.request.fetch(`${baseUrl}/remote.php/dav/${cleanPath}`, {
+      method: 'PUT',
+      headers: {
+        ...e2eHeaders(),
+        'Content-Type': contentType,
+      },
+      data,
+    });
+    if (!res.ok()) {
+      throw new Error(`putFile PUT failed for ${targetPath}: ${res.status()} ${res.statusText()}`);
+    }
+  }
+
   // Copy a file or folder from srcPath to dstPath by user file path using WebDAV COPY.
   async copyFile(srcPath: string, dstPath: string, overwrite: boolean = true): Promise<void> {
     await this.copy(
@@ -192,6 +222,69 @@ export class DavClient {
     return parseInt(String(fileid), 10);
   }
 
+  // Delete by user file path without SKIP-TRASHBIN, so the file lands in the trashbin.
+  async trashDelete(userPath: string): Promise<void> {
+    const { status } = await this.fetch(`files/${username}/${userPath}`, 'DELETE', {
+      'OCS-APIREQUEST': 'true',
+    });
+    if (status !== 204) {
+      throw new Error(`trashDelete failed for ${userPath}: ${status}`);
+    }
+  }
+
+  // List trashbin entries for the current user.
+  async listTrash(): Promise<TrashEntry[]> {
+    const { status, text } = await this.fetch(
+      `trashbin/${username}/trash`,
+      'PROPFIND',
+      {
+        'OCS-APIREQUEST': 'true',
+        'Content-Type': 'application/xml',
+        Depth: '1',
+      },
+      xmlBuilder.build({
+        '?xml': {
+          '@_version': '1.0',
+          '@_encoding': 'UTF-8',
+        },
+        'd:propfind': {
+          '@_xmlns:d': 'DAV:',
+          '@_xmlns:oc': 'http://owncloud.org/ns',
+          '@_xmlns:nc': 'http://nextcloud.org/ns',
+          'd:prop': {
+            'oc:fileid': '',
+            'nc:trashbin-original-location': '',
+          },
+        },
+      }),
+    );
+    if (status !== 207) throw new Error(`listTrash failed: ${status}`);
+
+    const responses = xmlParser.parse(text)?.multistatus?.response;
+    const entries: TrashEntry[] = [];
+    for (const r of Array.isArray(responses) ? responses : [responses]) {
+      const propstats = Array.isArray(r?.propstat) ? r.propstat : [r?.propstat];
+      const ok = propstats.find((ps: any) => String(ps?.status ?? '').includes('200')) ?? propstats[0];
+      const href = String(r?.href ?? '');
+      const fileid = parseInt(String(ok?.prop?.fileid ?? ''), 10);
+      const originalLocation = String(ok?.prop?.['trashbin-original-location'] ?? '');
+      if (href && Number.isFinite(fileid) && originalLocation) {
+        entries.push({ href, fileid, originalLocation });
+      }
+    }
+    return entries;
+  }
+
+  // Delete trash entries matching the given original locations.
+  async cleanupTrashEntries(originalLocations: string[]): Promise<void> {
+    const targets = new Set(originalLocations.map((l) => psub(l).replace(/^\/+/, '')));
+    for (const entry of await this.listTrash()) {
+      if (!targets.has(entry.originalLocation)) continue;
+      const name = decodeURIComponent(entry.href.split('/').pop() ?? '');
+      if (name) await this.del(`trashbin/${username}/trash/${name}`, true);
+    }
+  }
+
   // Get image info by fileid from the image info endpoint.
   async imageInfo(
     fileid: number,
@@ -202,11 +295,7 @@ export class DavClient {
       clusters?: string;
     },
   ): Promise<IImageInfo> {
-    const url = new URL(`${appUrl}/api/image/info/${fileid}?`);
-    for (const [k, v] of Object.entries(params || {})) {
-      url.searchParams.set(k, v);
-    }
-    const res = await this.request.get(url.toString(), {
+    const res = await this.request.get(buildUrl(`/api/image/info/${fileid}`, params), {
       headers: e2eHeaders(),
     });
     if (!res.ok()) throw new Error(`imageInfo failed: ${res.status()}`);

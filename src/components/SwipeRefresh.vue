@@ -1,198 +1,228 @@
 <template>
-  <div @touchstart.passive="touchstart" @touchmove.passive="touchmove" @touchend.passive="touchend">
-    <div v-show="show" class="swipe-progress" :style="{ background: gradient }" :class="{ animate, wasSwiped }"></div>
+  <div ref="root">
+    <div
+      v-if="showRefreshProgress"
+      class="swipe-progress"
+      :class="{ animate: refreshAnimate, wasSwiped: refreshWasSwiped }"
+      :style="{ '--swipe-progress': refreshProgress }"
+    ></div>
     <slot></slot>
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { ref, computed, watch, onMounted, onBeforeUnmount, useTemplateRef } from 'vue';
 
-const SWIPE_PX = 250;
+const REFRESH_SWIPE_PX = 250;
+// Pan must start moving before it counts, so parked touches never show progress.
+const REFRESH_PAN_THRESHOLD_PX = 10;
 
-export default defineComponent({
-  name: 'SwipeRefresh',
-
-  props: {
+const props = withDefaults(
+  defineProps<{
     /** Callback to execute when the user swipes down */
-    refresh: {
-      type: Function as PropType<() => Promise<any>>,
-      required: true,
-    },
+    refresh: () => Promise<any>;
 
     /** Whether to allow the swipe action */
-    allowSwipe: {
-      type: Boolean,
-      default: true,
-    },
+    allowSwipe?: boolean;
 
     /**
-     * A unique identifier for the swipe action.
-     * If the state changes, the swipe action is reset.
+     * AbortSignal for the current timeline generation.
+     * If aborted, the swipe action is reset.
      */
-    state: {
-      type: Number,
-      default: Math.random(),
-    },
+    signal?: AbortSignal;
 
     /**
      * An ancestor element of the touch action
      * target must match this query selector to be
      * eligible for the swipe action.
      */
-    match: {
-      type: String,
-      default: '',
-    },
+    match?: string;
+  }>(),
+  {
+    allowSwipe: true,
+    match: '',
   },
+);
 
-  data: () => ({
-    /** Is active interaction */
-    on: false,
-    /** Start touch Y coordinate */
-    start: 0,
-    /** End touch Y coordinate */
-    end: 0,
-    /** Percentage progress to show in swiping */
-    progress: 0,
-    /** Next update frame reference */
-    updateFrame: 0,
+const root = useTemplateRef<HTMLElement>('root');
+let hammer: HammerManager | null = null;
 
-    // Loading animation state
-    loading: false,
-    animate: false,
-    wasSwiped: true,
-    firstcycle: 0,
-  }),
+/** Is active interaction */
+const refreshActive = ref(false);
+/** Cumulative pan displacement since panstart */
+const refreshDeltaX = ref(0);
+const refreshDeltaY = ref(0);
+/** Percentage progress to show in swiping */
+const refreshProgress = ref(0);
+/** Next update frame reference */
+const refreshUpdateFrame = ref(0);
 
-  emits: [],
+// Loading animation state
+const refreshLoading = ref(false);
+const refreshAnimate = ref(false);
+const refreshWasSwiped = ref(true);
+const refreshFirstCycle = ref(0);
 
-  mounted() {
-    this.animate = this.loading; // start if needed
-  },
-
-  beforeDestroy() {
-    this.reset();
-  },
-
-  watch: {
-    state() {
-      this.reset();
-    },
-
-    loading() {
-      this.wasSwiped = this.progress >= 100;
-      if (!this.wasSwiped) {
-        // The loading animation was triggered from elsewhere
-        // let it continue normally
-        this.animate = this.loading;
-        return;
-      }
-
-      // Let the animation run for at least half cycle
-      // if the user pulled down, so we provide good feedback
-      // that something actually happened
-      if (this.loading) {
-        if (!this.animate) {
-          this.firstcycle = window.setTimeout(() => {
-            this.firstcycle = 0;
-            this.animate = this.loading;
-          }, 750);
-        }
-        this.animate = this.loading;
-      } else {
-        if (!this.firstcycle) {
-          this.animate = this.loading;
-        }
-      }
-    },
-  },
-
-  computed: {
-    show() {
-      return (this.on && this.progress) || this.animate;
-    },
-
-    gradient() {
-      if (this.animate) {
-        // CSS animation below
-        return undefined;
-      }
-
-      // Pull down progress
-      const p = this.progress;
-      const outer = 'transparent';
-      const inner = 'var(--color-primary)';
-      return `radial-gradient(circle at center, ${inner} 0, ${inner} ${p}%, ${outer} ${p}%, ${outer} 100%)`;
-    },
-  },
-
-  methods: {
-    reset() {
-      // Clear events
-      window.cancelAnimationFrame(this.updateFrame);
-      window.clearTimeout(this.firstcycle);
-
-      // Reset state
-      this.on = false;
-      this.progress = 0;
-      this.updateFrame = 0;
-      this.loading = false;
-      this.animate = false;
-      this.wasSwiped = true;
-      this.firstcycle = 0;
-    },
-
-    /** Start gesture on container (passive) */
-    touchstart(event: TouchEvent) {
-      if (!this.allowSwipe) return;
-      const touch = event.touches[0];
-
-      // Check if top element matches selector
-      if (this.match && !(<HTMLElement>touch.target).closest(this.match)) return;
-
-      // Start swipe action
-      this.end = this.start = touch.clientY;
-      this.progress = 0;
-      this.on = true;
-    },
-
-    /** Execute gesture on container (passive) */
-    touchmove(event: TouchEvent) {
-      if (!this.allowSwipe || !this.on) return;
-      const touch = event.touches[0];
-      this.end = touch.clientY;
-
-      // Update progress only once per frame
-      this.updateFrame ||= window.requestAnimationFrame(async () => {
-        this.updateFrame = 0;
-
-        // Compute percentage of swipe
-        const delta = (this.end - this.start) / SWIPE_PX;
-        this.progress = Math.min(Math.max(0, delta * 100), 100);
-
-        // Execute action on threshold
-        if (this.progress >= 100) {
-          this.on = false;
-          const state = this.state;
-          try {
-            this.loading = true;
-            await this.refresh();
-          } finally {
-            if (this.state === state) {
-              this.loading = false;
-            }
-          }
-        }
-      });
-    },
-
-    /** End gesture on container (passive) */
-    touchend(event: TouchEvent) {
-      this.on = false;
-    },
-  },
+onMounted(() => {
+  refreshAnimate.value = refreshLoading.value; // start if needed
+  props.signal?.addEventListener('abort', reset, { once: true });
+  void setupHammer();
 });
+
+onBeforeUnmount(() => {
+  props.signal?.removeEventListener('abort', reset);
+  hammer?.destroy();
+  hammer = null;
+  reset();
+});
+
+// A new signal means a new parent generation: drop any in-progress
+// gesture and progress tied to the old one, so stale coordinates
+// can't trigger a refresh or leave the progress bar stuck.
+watch(
+  () => props.signal,
+  (signal, prev) => {
+    prev?.removeEventListener('abort', reset);
+    signal?.addEventListener('abort', reset, { once: true });
+    reset();
+  },
+);
+
+watch(refreshLoading, () => {
+  refreshWasSwiped.value = refreshProgress.value >= 100;
+  if (!refreshWasSwiped.value) {
+    // The loading animation was triggered from elsewhere
+    // let it continue normally
+    refreshAnimate.value = refreshLoading.value;
+    return;
+  }
+
+  // Let the animation run for at least half cycle
+  // if the user pulled down, so we provide good feedback
+  // that something actually happened
+  if (refreshLoading.value) {
+    if (!refreshAnimate.value) {
+      refreshFirstCycle.value = window.setTimeout(() => {
+        refreshFirstCycle.value = 0;
+        refreshAnimate.value = refreshLoading.value;
+      }, 750);
+    }
+    refreshAnimate.value = refreshLoading.value;
+  } else {
+    if (!refreshFirstCycle.value) {
+      refreshAnimate.value = refreshLoading.value;
+    }
+  }
+});
+
+const showRefreshProgress = computed(() => {
+  return Boolean((refreshActive.value && refreshProgress.value) || refreshAnimate.value);
+});
+
+/** Watch vertical pans without stealing scroll: TouchInput survives
+ * the pointercancel that kills PointerEventInput during native scroll. */
+async function setupHammer() {
+  if (!root.value || hammer) return;
+  const { default: Hammer } = await import('hammerjs');
+  if (!root.value || hammer) return;
+
+  hammer = new Hammer(root.value, {
+    touchAction: 'auto',
+    inputClass: Hammer.TouchInput,
+  });
+  hammer.get('pan').set({
+    direction: Hammer.DIRECTION_VERTICAL,
+    threshold: REFRESH_PAN_THRESHOLD_PX,
+  });
+  hammer.on('panstart', onPanStart);
+  hammer.on('panmove', onPanMove);
+  hammer.on('panend pancancel', onPanEnd);
+}
+
+function reset() {
+  // Clear events
+  window.cancelAnimationFrame(refreshUpdateFrame.value);
+  window.clearTimeout(refreshFirstCycle.value);
+
+  // Reset state
+  refreshActive.value = false;
+  refreshProgress.value = 0;
+  refreshUpdateFrame.value = 0;
+  refreshLoading.value = false;
+  refreshAnimate.value = false;
+  refreshWasSwiped.value = true;
+  refreshFirstCycle.value = 0;
+}
+
+/** Start gesture; ignores anything outside the matched scroll area */
+function onPanStart(e: HammerInput) {
+  if (!props.allowSwipe) return;
+  if (e.maxPointers > 1) return;
+
+  // Check if top element matches selector
+  if (props.match && !e.target.closest(props.match)) return;
+
+  // Start swipe action
+  refreshDeltaX.value = 0;
+  refreshDeltaY.value = 0;
+  refreshProgress.value = 0;
+  refreshActive.value = true;
+}
+
+/** Execute gesture; aborts on multi-touch or horizontal dominance */
+function onPanMove(e: HammerInput) {
+  if (!props.allowSwipe || !refreshActive.value) return;
+
+  // Ignore multi-touch gestures (e.g. pinch zoom)
+  if (e.maxPointers > 1) {
+    return reset();
+  }
+
+  // Get the cumulative displacement
+  refreshDeltaX.value = e.deltaX;
+  refreshDeltaY.value = e.deltaY;
+
+  // Abort on mostly-horizontal gestures (e.g. swipe right)
+  if (Math.abs(refreshDeltaX.value) > Math.abs(refreshDeltaY.value)) {
+    return reset();
+  }
+
+  // Update progress only once per frame
+  refreshUpdateFrame.value ||= window.requestAnimationFrame(async () => {
+    refreshUpdateFrame.value = 0;
+    if (!refreshActive.value) return;
+
+    // Re-check horizontal dominance with latest coordinates
+    if (Math.abs(refreshDeltaX.value) > Math.abs(refreshDeltaY.value)) {
+      return reset();
+    }
+
+    // Compute percentage of swipe
+    const delta = refreshDeltaY.value / REFRESH_SWIPE_PX;
+    refreshProgress.value = Math.min(Math.max(0, delta * 100), 100);
+
+    // Execute action on threshold
+    if (refreshProgress.value >= 100) {
+      refreshActive.value = false;
+      const signal = props.signal;
+      try {
+        refreshLoading.value = true;
+        await props.refresh();
+      } finally {
+        if (signal !== props.signal || !signal?.aborted) {
+          refreshLoading.value = false;
+        }
+      }
+    }
+  });
+}
+
+/** End gesture */
+function onPanEnd() {
+  window.cancelAnimationFrame(refreshUpdateFrame.value);
+  refreshUpdateFrame.value = 0;
+  refreshActive.value = false;
+}
 </script>
 
 <style lang="scss" scoped>
@@ -203,6 +233,16 @@ export default defineComponent({
   width: 100%;
   height: 3px;
   pointer-events: none;
+
+  &:not(.animate) {
+    background: radial-gradient(
+      circle at center,
+      var(--color-primary) 0,
+      var(--color-primary) calc(var(--swipe-progress) * 1%),
+      transparent calc(var(--swipe-progress) * 1%),
+      transparent 100%
+    );
+  }
 
   &.animate {
     background-position: center;

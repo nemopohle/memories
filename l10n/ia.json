@@ -9,6 +9,8 @@
     "Share" : "Compartir",
     "Favorite" : "Favorite",
     "View in folder" : "Vider in dossier",
+    "Restore" : "Restaurar",
+    "Delete permanently" : "Deler permanentemente",
     "Cancel" : "Cancellar",
     "General" : "General",
     "Info" : "Info",
@@ -31,11 +33,13 @@
     "Password protected" : "Protegite per contrasigno",
     "Share link" : "Divulgar ligamine",
     "Refresh" : "Refrescar",
+    "OK" : "OK",
     "Home" : "Initio",
     "Previous" : "Previe",
     "Next" : "Proxime",
-    "Undo" : "Disfacer",
-    "Custom" : "Personalisate",
-    "Size" : "Dimension"
+    "Play" : "Reproducer",
+    "Fullscreen" : "Schermo plen",
+    "Pause" : "Pausar",
+    "None" : "Nulle"
 },"pluralForm" :"nplurals=2; plural=(n != 1);"
 }

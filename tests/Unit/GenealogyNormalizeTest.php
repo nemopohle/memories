@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Tests\Unit;
 
+use OCA\Memories\Genealogy\Ansel;
 use OCA\Memories\Genealogy\Normalize;
-use PHPUnit\Framework\TestCase;
+use OCA\Memories\Tests\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * @internal
- *
- * @covers \OCA\Memories\Genealogy\Ansel
- * @covers \OCA\Memories\Genealogy\Normalize
  */
+#[CoversClass(Ansel::class)]
+#[CoversClass(Normalize::class)]
 final class GenealogyNormalizeTest extends TestCase
 {
     public function testFoldsGermanSpelling(): void

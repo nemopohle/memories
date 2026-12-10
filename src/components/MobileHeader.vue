@@ -3,7 +3,7 @@
     id="mobile-header"
     class="timeline-scroller-gap"
     :class="{
-      visible: !isScrollDown,
+      visible,
     }"
   >
     <div class="logo">
@@ -17,59 +17,40 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent } from 'vue';
+<script setup lang="ts">
+import { ref } from 'vue';
 import { generateUrl } from '@nextcloud/router';
 
 import UploadMenuItem from '@components/header/UploadMenuItem.vue';
 import SearchbarMenuItem from '@components/header/SearchbarMenuItem.vue';
+import XImg from '@components/frame/XImg.vue';
 
-import * as utils from '@services/utils';
+import * as utils from '@services/utils/common';
 
 import banner from '@assets/banner.svg';
 
-export default defineComponent({
-  name: 'MobileHeader',
-  components: {
-    UploadMenuItem,
-    SearchbarMenuItem,
-  },
+const visible = ref(true);
+const homeUrl = generateUrl('/');
+let wasScrollerInteracting = false;
 
-  data: () => ({
-    banner,
-    isScrollDown: false,
-    logo: null as string | null,
-  }),
-
-  computed: {
-    homeUrl(): string {
-      return generateUrl('/');
-    },
-  },
-
-  mounted() {
-    utils.bus.on('memories.recycler.scroll', this.onScroll);
-  },
-
-  beforeDestroy() {
-    utils.bus.off('memories.recycler.scroll', this.onScroll);
-  },
-
-  methods: {
-    onScroll({ current, previous }: utils.BusEvent['memories.recycler.scroll']) {
-      this.isScrollDown = (this.isScrollDown && previous - current < 40) || current - previous > 40; // momentum scroll
-    },
-  },
+utils.useBus('memories.recycler.scroll', ({ current, previous, scrollerInteracting }) => {
+  if (current <= 40) {
+    visible.value = true; // top of page
+    wasScrollerInteracting = false;
+  } else if (scrollerInteracting || wasScrollerInteracting) {
+    visible.value = false; // dragging scroller
+    wasScrollerInteracting = scrollerInteracting;
+  } else {
+    const delta = current - previous;
+    visible.value = (visible.value || delta <= -40) && delta <= 40; // momentum scroll
+  }
 });
 </script>
 
 <style lang="scss">
 .mobile-header-top-gap {
-  display: none;
-  .has-mobile-header & {
-    display: block;
-    height: 45px;
-  }
+  display: block;
+  height: 45px;
 }
 </style>
 
@@ -110,7 +91,7 @@ export default defineComponent({
         padding: 12px 12px; // mobile
       }
 
-      :deep svg {
+      :deep(svg) {
         color: var(--color-primary) !important;
       }
 

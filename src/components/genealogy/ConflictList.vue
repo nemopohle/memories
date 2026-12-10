@@ -37,7 +37,7 @@
                   </span>
                 </div>
 
-                <NcButton v-if="writable" type="secondary" @click="resolve(conflict, 'merge', candidate.id)">
+                <NcButton v-if="writable" variant="secondary" @click="resolve(conflict, 'merge', candidate.id)">
                   <template #icon><MergeIcon :size="18" /></template>
                   {{ t('memories', 'Same person') }}
                 </NcButton>
@@ -46,7 +46,7 @@
           </ul>
 
           <div class="actions" v-if="writable">
-            <NcButton type="tertiary" @click="resolve(conflict, 'separate')">
+            <NcButton variant="tertiary" @click="resolve(conflict, 'separate')">
               {{ t('memories', 'Different people, keep both') }}
             </NcButton>
           </div>
@@ -66,10 +66,10 @@
           </div>
 
           <div class="actions" v-if="writable">
-            <NcButton type="secondary" @click="resolve(conflict, 'keep')">
+            <NcButton variant="secondary" @click="resolve(conflict, 'keep')">
               {{ t('memories', 'Assignment is still right') }}
             </NcButton>
-            <NcButton type="tertiary" @click="resolve(conflict, 'unmap')">
+            <NcButton variant="tertiary" @click="resolve(conflict, 'unmap')">
               {{ t('memories', 'Remove the assignment') }}
             </NcButton>
           </div>
@@ -83,10 +83,10 @@
           </div>
 
           <div class="actions" v-if="writable">
-            <NcButton type="secondary" @click="resolve(conflict, 'keep')">
+            <NcButton variant="secondary" @click="resolve(conflict, 'keep')">
               {{ t('memories', 'Keep the assignment') }}
             </NcButton>
-            <NcButton type="tertiary" @click="resolve(conflict, 'unmap')">
+            <NcButton variant="tertiary" @click="resolve(conflict, 'unmap')">
               {{ t('memories', 'Remove the assignment') }}
             </NcButton>
           </div>
@@ -97,7 +97,7 @@
           <pre class="detail">{{ JSON.stringify(conflict.detail, null, 2) }}</pre>
 
           <div class="actions" v-if="writable">
-            <NcButton type="tertiary" @click="resolve(conflict, 'keep')">
+            <NcButton variant="tertiary" @click="resolve(conflict, 'keep')">
               {{ t('memories', 'Understood') }}
             </NcButton>
           </div>
@@ -107,16 +107,16 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
 
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js';
-import NcEmptyContent from '@nextcloud/vue/dist/Components/NcEmptyContent.js';
+import NcButton from '@nextcloud/vue/components/NcButton';
+import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent';
 
 import XLoadingIcon from '@components/XLoadingIcon.vue';
 
-import { translate as t } from '@services/l10n';
-import { showError } from '@nextcloud/dialogs';
+import { t } from '@services/l10n';
+import { showError } from '@services/utils/dialog';
 import * as dav from '@services/dav';
 
 import type { IGenealogyConflict, IGenealogyPerson, ITree } from '@typings';
@@ -125,124 +125,113 @@ import AlertIcon from 'vue-material-design-icons/AlertCircleOutline.vue';
 import CheckCircleIcon from 'vue-material-design-icons/CheckCircle.vue';
 import MergeIcon from 'vue-material-design-icons/Merge.vue';
 
-export default defineComponent({
+defineOptions({
   name: 'ConflictList',
-
-  components: { NcButton, NcEmptyContent, XLoadingIcon, AlertIcon, CheckCircleIcon, MergeIcon },
-
-  props: {
-    tree: { type: Object as PropType<ITree>, required: true },
-  },
-
-  emits: {
-    changed: () => true,
-  },
-
-  data: () => ({
-    loading: false,
-    conflicts: [] as IGenealogyConflict[],
-    people: {} as Record<number, IGenealogyPerson>,
-  }),
-
-  computed: {
-    writable(): boolean {
-      return this.tree.writable;
-    },
-  },
-
-  watch: {
-    'tree.id'() {
-      this.reload();
-    },
-  },
-
-  mounted() {
-    this.reload();
-  },
-
-  methods: {
-    t,
-
-    async reload() {
-      this.loading = true;
-
-      try {
-        const res = await dav.getConflicts(this.tree.id);
-        this.conflicts = res.conflicts;
-        this.people = res.people;
-      } catch (e) {
-        console.error(e);
-        showError(t('memories', 'Could not load the open questions'));
-      } finally {
-        this.loading = false;
-      }
-    },
-
-    titleOf(conflict: IGenealogyConflict): string {
-      switch (conflict.kind) {
-        case 'ambiguous_match':
-          return t('memories', 'Is this someone we already know?');
-        case 'mapping_review':
-          return t('memories', 'Please check this assignment');
-        case 'removed_mapped':
-          return t('memories', 'A person with photos is no longer in the file');
-        default:
-          return t('memories', 'The file contradicts itself');
-      }
-    },
-
-    explainOf(conflict: IGenealogyConflict): string {
-      switch (conflict.kind) {
-        case 'ambiguous_match':
-          return t(
-            'memories',
-            'This person from the new file resembles somebody already in the tree, but not clearly enough to decide it automatically. Nothing was merged, so you can take your time.',
-          );
-        case 'mapping_review':
-          return t(
-            'memories',
-            'The name or the dates of this person changed noticeably in the new file. The assignment to their photos was kept; check that it is still the right one.',
-          );
-        case 'removed_mapped':
-          return t(
-            'memories',
-            'They were not deleted, only hidden, and their photo assignment was kept. If they turn up in a later export, everything comes back.',
-          );
-        default:
-          return t(
-            'memories',
-            'Two records in the file claim the same identifier. Neither was trusted; both were imported as separate people.',
-          );
-      }
-    },
-
-    lifeOf(personId: number): string {
-      const person = this.people[personId];
-      if (!person) return '';
-
-      const birth = person.birth.y ?? '';
-      const death = person.death.y ?? '';
-      return birth || death ? `${birth} – ${death}` : '';
-    },
-
-    isMapped(personId: number): boolean {
-      return !!this.people[personId]?.mapping;
-    },
-
-    async resolve(conflict: IGenealogyConflict, action: 'merge' | 'separate' | 'keep' | 'unmap', target?: number) {
-      if (!conflict.id) return;
-
-      try {
-        await dav.resolveConflict(conflict.id, action, target);
-        this.conflicts = this.conflicts.filter((c) => c.id !== conflict.id);
-        this.$emit('changed');
-      } catch (e) {
-        console.error(e);
-        showError(t('memories', 'Could not save that decision'));
-      }
-    },
-  },
 });
+
+const props = defineProps<{
+  tree: ITree;
+}>();
+
+const emit = defineEmits<{
+  changed: [];
+}>();
+
+const loading = ref(false);
+const conflicts = ref<IGenealogyConflict[]>([]);
+const people = ref<Record<number, IGenealogyPerson>>({});
+
+const writable = computed((): boolean => props.tree.writable);
+
+watch(
+  () => props.tree.id,
+  () => {
+    reload();
+  },
+);
+
+onMounted(() => {
+  reload();
+});
+
+async function reload() {
+  loading.value = true;
+
+  try {
+    const res = await dav.getConflicts(props.tree.id);
+    conflicts.value = res.conflicts;
+    people.value = res.people;
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not load the open questions'));
+  } finally {
+    loading.value = false;
+  }
+}
+
+function titleOf(conflict: IGenealogyConflict): string {
+  switch (conflict.kind) {
+    case 'ambiguous_match':
+      return t('memories', 'Is this someone we already know?');
+    case 'mapping_review':
+      return t('memories', 'Please check this assignment');
+    case 'removed_mapped':
+      return t('memories', 'A person with photos is no longer in the file');
+    default:
+      return t('memories', 'The file contradicts itself');
+  }
+}
+
+function explainOf(conflict: IGenealogyConflict): string {
+  switch (conflict.kind) {
+    case 'ambiguous_match':
+      return t(
+        'memories',
+        'This person from the new file resembles somebody already in the tree, but not clearly enough to decide it automatically. Nothing was merged, so you can take your time.',
+      );
+    case 'mapping_review':
+      return t(
+        'memories',
+        'The name or the dates of this person changed noticeably in the new file. The assignment to their photos was kept; check that it is still the right one.',
+      );
+    case 'removed_mapped':
+      return t(
+        'memories',
+        'They were not deleted, only hidden, and their photo assignment was kept. If they turn up in a later export, everything comes back.',
+      );
+    default:
+      return t(
+        'memories',
+        'Two records in the file claim the same identifier. Neither was trusted; both were imported as separate people.',
+      );
+  }
+}
+
+function lifeOf(personId: number): string {
+  const person = people.value[personId];
+  if (!person) return '';
+
+  const birth = person.birth.y ?? '';
+  const death = person.death.y ?? '';
+  return birth || death ? `${birth} – ${death}` : '';
+}
+
+function isMapped(personId: number): boolean {
+  return !!people.value[personId]?.mapping;
+}
+
+async function resolve(conflict: IGenealogyConflict, action: 'merge' | 'separate' | 'keep' | 'unmap', target?: number) {
+  if (!conflict.id) return;
+
+  try {
+    await dav.resolveConflict(conflict.id, action, target);
+    conflicts.value = conflicts.value.filter((c) => c.id !== conflict.id);
+    emit('changed');
+  } catch (e) {
+    console.error(e);
+    showError(t('memories', 'Could not save that decision'));
+  }
+}
 </script>
 
 <style lang="scss" scoped>

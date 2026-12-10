@@ -1,4 +1,4 @@
-import { getCanonicalLocale } from '@nextcloud/l10n';
+import { getCanonicalLocale } from '@services/l10n';
 import { DateTime } from 'luxon';
 import type { IHeadRow } from '@typings';
 
@@ -15,6 +15,16 @@ export function dayIdToDate(dayId: number) {
 /** Get Day ID from JS date */
 export function dateToDayId(date: Date) {
   return Math.floor(date.getTime() / (86400 * 1000));
+}
+
+/** Get month ID from JS date */
+export function dateToMonthId(date: Date) {
+  return Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / (86400 * 1000));
+}
+
+/** Day ID of the first day of the month containing dayId (UTC) */
+export function dayIdToMonthId(dayId: number) {
+  return dateToMonthId(dayIdToDate(dayId));
 }
 
 /** Get month name from number */
@@ -36,13 +46,31 @@ export function getShortDateStr(date: Date): string {
 /** Get long date string with optional year if same as current */
 export function getLongDateStr(date: Date, skipYear = false, time = false) {
   return date.toLocaleDateString(getCanonicalLocale(), {
-    weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: skipYear && date.getUTCFullYear() === new Date().getUTCFullYear() ? undefined : 'numeric',
     timeZone: 'UTC',
     hour: time ? 'numeric' : undefined,
     minute: time ? 'numeric' : undefined,
+  });
+}
+
+/** Get date string like "Sep 5, 2021" (locale dependent) */
+export function getDateStr(date: Date) {
+  return date.toLocaleDateString(getCanonicalLocale(), {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+/** Get time string like "2:21 PM" (locale dependent) */
+export function getTimeStr(date: Date) {
+  return date.toLocaleTimeString(getCanonicalLocale(), {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: 'UTC',
   });
 }
 
@@ -83,7 +111,7 @@ export function getFromNowStr(date: Date, opts?: { padding?: number }) {
   const text =
     DateTime.fromJSDate(date).toRelative({
       locale: getCanonicalLocale(),
-      padding: (opts?.padding ?? 0) * 24 * 60 * 60 * 1000, // 10 days
+      padding: (opts?.padding ?? 0) * 24 * 60 * 60 * 1000, // days to ms
     }) ?? 'Unknown';
 
   // Title case
@@ -92,22 +120,34 @@ export function getFromNowStr(date: Date, opts?: { padding?: number }) {
 
 /** Convert number of seconds to time string */
 export function getDurationStr(sec: number) {
-  let hours = Math.floor(sec / 3600);
-  let minutes: number | string = Math.floor((sec - hours * 3600) / 60);
-  let seconds: number | string = sec - hours * 3600 - minutes * 60;
-
-  if (seconds < 10) {
-    seconds = '0' + seconds;
-  }
+  const hours = Math.floor(sec / 3600);
+  const minutes = Math.floor((sec - hours * 3600) / 60);
+  const seconds = sec - hours * 3600 - minutes * 60;
 
   if (hours > 0) {
-    if (minutes < 10) {
-      minutes = '0' + minutes;
-    }
-    return `${hours}:${minutes}:${seconds}`;
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
 
-  return `${minutes}:${seconds}`;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+/** Fuzzily parse a day ID or date string into a day ID. */
+export function tryParseDayId(input: string | undefined, asMonthId?: boolean): number | undefined {
+  input = input?.trim();
+  if (!input) return undefined;
+
+  // Short circuit if the input is numeric, assume programmatic.
+  if (/^-?\d{1,6}$/.test(input)) {
+    return Number(input);
+  }
+
+  // Parse the date from the input string.
+  const date = new Date(input);
+  if (isNaN(date.getTime())) {
+    return undefined;
+  }
+
+  return asMonthId ? dateToMonthId(date) : dateToDayId(date);
 }
 
 /**

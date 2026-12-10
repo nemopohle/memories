@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="root"
     class="doc"
     :class="{
       [`doc--${data.fileid}`]: true,
@@ -29,10 +30,12 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 
-import * as utils from '@services/utils';
+import XImg from '@components/frame/XImg.vue';
+
+import { getPreviewUrl } from '@services/utils/preview';
 
 import type { IDocument, IPhoto } from '@typings';
 
@@ -40,95 +43,82 @@ import FileDocumentIcon from 'vue-material-design-icons/FileDocumentOutline.vue'
 import FileImageIcon from 'vue-material-design-icons/FileImageOutline.vue';
 import FilePdfIcon from 'vue-material-design-icons/FilePdfBox.vue';
 
-export default defineComponent({
+defineOptions({
   name: 'Document',
-
-  props: {
-    data: {
-      type: Object as PropType<IDocument>,
-      required: true,
-    },
-  },
-
-  emits: {
-    click: (doc: IDocument) => true,
-  },
-
-  data: () => ({
-    /** Card is (or was) close enough to the viewport to load its preview */
-    visible: false,
-    /** Nextcloud has no preview for this file after all */
-    previewFailed: false,
-    observer: null as IntersectionObserver | null,
-  }),
-
-  mounted() {
-    // Only fetch previews for cards the user can actually see. The grid may
-    // hold thousands of documents, so this is what keeps the page cheap.
-    if (typeof IntersectionObserver === 'undefined') {
-      this.visible = true;
-      return;
-    }
-
-    this.observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          this.visible = true;
-          this.disconnect();
-        }
-      },
-      { rootMargin: '200px' },
-    );
-    this.observer.observe(this.$el);
-  },
-
-  beforeDestroy() {
-    this.disconnect();
-  },
-
-  computed: {
-    showPreview(): boolean {
-      return this.visible && this.data.haspreview && !this.previewFailed;
-    },
-
-    previewUrl(): string {
-      return utils.getPreviewUrl({
-        photo: { fileid: this.data.fileid, etag: this.data.etag } as IPhoto,
-        sqsize: 512,
-      });
-    },
-
-    /** File name without the extension, which is just noise in a gallery */
-    title(): string {
-      const name = this.data.basename;
-      const dot = name.lastIndexOf('.');
-      return dot > 0 ? name.substring(0, dot) : name;
-    },
-
-    tooltip(): string {
-      return this.data.label ? `${this.data.label}${this.data.filename}` : this.data.filename;
-    },
-
-    icon() {
-      if (this.data.mimetype === 'application/pdf') return FilePdfIcon;
-      if (this.data.mimetype.startsWith('image/')) return FileImageIcon;
-      return FileDocumentIcon;
-    },
-  },
-
-  methods: {
-    onPreviewError() {
-      // Nextcloud claimed a preview was available but could not make one
-      // (e.g. PDF previews without ghostscript). Fall back to the icon.
-      this.previewFailed = true;
-    },
-
-    disconnect() {
-      this.observer?.disconnect();
-      this.observer = null;
-    },
-  },
 });
+
+const props = defineProps<{
+  data: IDocument;
+}>();
+
+defineEmits<{
+  click: [doc: IDocument];
+}>();
+
+const root = useTemplateRef<HTMLDivElement>('root');
+
+/** Card is (or was) close enough to the viewport to load its preview */
+const visible = ref(false);
+/** Nextcloud has no preview for this file after all */
+const previewFailed = ref(false);
+let observer: IntersectionObserver | null = null;
+
+onMounted(() => {
+  // Only fetch previews for cards the user can actually see. The grid may
+  // hold thousands of documents, so this is what keeps the page cheap.
+  if (typeof IntersectionObserver === 'undefined' || !root.value) {
+    visible.value = true;
+    return;
+  }
+
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        visible.value = true;
+        disconnect();
+      }
+    },
+    { rootMargin: '200px' },
+  );
+  observer.observe(root.value);
+});
+
+onBeforeUnmount(disconnect);
+
+const showPreview = computed(() => visible.value && props.data.haspreview && !previewFailed.value);
+
+const previewUrl = computed(() =>
+  getPreviewUrl({
+    photo: { fileid: props.data.fileid, etag: props.data.etag } as IPhoto,
+    sqsize: 512,
+  }),
+);
+
+/** File name without the extension, which is just noise in a gallery */
+const title = computed(() => {
+  const name = props.data.basename;
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.substring(0, dot) : name;
+});
+
+const tooltip = computed(() => (props.data.label ? `${props.data.label}${props.data.filename}` : props.data.filename));
+
+const icon = computed(() => {
+  if (props.data.mimetype === 'application/pdf') return FilePdfIcon;
+  if (props.data.mimetype.startsWith('image/')) return FileImageIcon;
+  return FileDocumentIcon;
+});
+
+function onPreviewError() {
+  // Nextcloud claimed a preview was available but could not make one
+  // (e.g. PDF previews without ghostscript). Fall back to the icon.
+  previewFailed.value = true;
+}
+
+function disconnect() {
+  observer?.disconnect();
+  observer = null;
+}
 </script>
 
 <style lang="scss" scoped>

@@ -1,7 +1,11 @@
-import { API } from '@services/API';
-import { onDOMLoaded } from '@services/utils';
 import { importWorker } from 'webworker-typed';
-import type XImgWorker from './XImgWorker';
+
+import { API } from '@services/API';
+import { onDOMLoaded } from '@services/utils/common';
+import { runWithAbortToken } from '@services/utils/abort';
+
+import type XImgWorker from '@components/frame/XImgWorker';
+import type { AbortOpts } from '@services/utils/abort';
 
 // Global web worker to fetch images
 let worker: typeof XImgWorker;
@@ -58,24 +62,28 @@ export async function sticky(url: string, delta: number) {
   }
 }
 
-export async function fetchImage(url: string) {
+export async function fetchImage(url: string, opts?: AbortOpts) {
   // Start worker
   startWorker();
+  opts?.signal?.throwIfAborted();
 
   // Check memcache entry
   let entry = BLOB_CACHE.get(url);
   if (entry) return entry[1];
 
   // Fetch image
-  const blobUrl = await worker.fetchImageSrc(url);
+  const blob = await runWithAbortToken(
+    opts?.signal,
+    (token) => worker.fetchImage(url, token),
+    (token) => void worker.abortImage(token),
+  );
+  opts?.signal?.throwIfAborted();
 
-  // Check memcache entry again and revoke if it was added in the meantime
-  if ((entry = BLOB_CACHE.get(url))) {
-    URL.revokeObjectURL(blobUrl);
-    return entry[1];
-  }
+  // Return existing entry if it was added in the meantime
+  if ((entry = BLOB_CACHE.get(url))) return entry[1];
 
   // Create new memecache entry
+  const blobUrl = URL.createObjectURL(blob);
   BLOB_CACHE.set(url, [BLOB_CACHE_LIFETIME, blobUrl]); // 30s expiration
   return blobUrl;
 }

@@ -23,20 +23,43 @@ declare(strict_types=1);
 
 namespace OCA\Memories\Controller;
 
+use OCA\Memories\AppInfo\Application;
+use OCA\Memories\Db\FsManager;
+use OCA\Memories\Db\TimelineQuery;
 use OCA\Memories\Exceptions;
+use OCA\Memories\Service\ServiceManager;
 use OCA\Memories\Util;
+use OCP\AppFramework\ApiController;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\Attribute\PublicPage;
-use OCP\AppFramework\Http\Attribute\UseSession;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\ICache;
+use OCP\ICacheFactory;
+use OCP\IRequest;
 use OCP\ISession;
 use OCP\ITempManager;
 use OCP\Security\ISecureRandom;
 
-final class DownloadController extends GenericApiController
+final class DownloadController extends ApiController
 {
+    private const HANDLE_TTL = 24 * 60 * 60;
+
+    public function __construct(
+        IRequest $request,
+        protected FsManager $fs,
+        protected TimelineQuery $tq,
+        protected ICacheFactory $cacheFactory,
+        protected ISecureRandom $secureRandom,
+        protected ITempManager $tempManager,
+        protected ServiceManager $serviceManager,
+        protected ISession $session,
+        protected Util $util,
+    ) {
+        parent::__construct(Application::APPNAME, $request);
+    }
+
     /**
      * Request to download one or more files.
      *
@@ -44,11 +67,10 @@ final class DownloadController extends GenericApiController
      */
     #[NoAdminRequired]
     #[PublicPage]
-    #[UseSession]
     public function request(array $files): Http\Response
     {
-        return Util::guardEx(static function () use ($files) {
-            $handle = self::createHandle('memories', $files);
+        return $this->util->guardEx(function () use ($files) {
+            $handle = $this->createHandle('memories', $files);
 
             return new JSONResponse(['handle' => $handle]);
         });
@@ -57,15 +79,19 @@ final class DownloadController extends GenericApiController
     /**
      * Get a handle for downloading files.
      *
-     * The calling controller must have the UseSession annotation.
-     *
      * @param string $name  Name of zip file
      * @param int[]  $files List of file IDs
      */
-    public static function createHandle(string $name, array $files): string
+    public function createHandle(string $name, array $files): string
     {
-        $handle = \OC::$server->get(ISecureRandom::class)->generate(16, ISecureRandom::CHAR_ALPHANUMERIC);
-        \OC::$server->get(ISession::class)->set("memories_download_{$handle}", [$name, $files]);
+        // 86 alphanumeric chars ≈ 512 bits of entropy (86 * log2(62))
+        $handle = $this->secureRandom->generate(86, ISecureRandom::CHAR_ALPHANUMERIC);
+        $cache = $this->getCache();
+        if (null !== $cache->get($handle)) {
+            throw new \Exception('Download handle collision');
+        }
+
+        $cache->set($handle, [$name, $files], self::HANDLE_TTL);
 
         return $handle;
     }
@@ -78,15 +104,12 @@ final class DownloadController extends GenericApiController
     #[PublicPage]
     public function file(string $handle): Http\Response
     {
-        return Util::guardEx(function () use ($handle) {
-            // Get ids from request
-            $session = \OC::$server->get(ISession::class);
-            $key = "memories_download_{$handle}";
-            $info = $session->get($key);
+        return $this->util->guardEx(function () use ($handle) {
+            $cache = $this->getCache();
+            $info = $cache->get($handle);
 
-            // Remove handle from session unless HEAD request
             if ('HEAD' !== $this->request->getMethod()) {
-                $session->remove($key);
+                $cache->remove($handle);
             }
 
             if (null === $info) {
@@ -97,16 +120,16 @@ final class DownloadController extends GenericApiController
             $fileIds = $info[1];
 
             /** @var int[] $fileIds */
-            $fileIds = array_filter(array_map('intval', $fileIds), static fn ($id) => $id > 0);
+            $fileIds = array_values(array_filter(array_map('intval', $fileIds), static fn ($id) => $id > 0));
 
             // Check if we have any valid ids
             if (0 === \count($fileIds)) {
                 throw Exceptions::NotFound('file IDs');
             }
 
-            // Download single file
+            // Download single file; handle is one-shot.
             if (1 === \count($fileIds)) {
-                return $this->one($fileIds[0], false);
+                return $this->one($fileIds[0], false, true);
             }
 
             // Download multiple files
@@ -114,18 +137,37 @@ final class DownloadController extends GenericApiController
         });
     }
 
+    /**
+     * Download a single file using a file ID.
+     *
+     * @param int  $fileid     File ID
+     * @param bool $resumable  Allow range requests and partial responses
+     * @param bool $attachment Force attachment disposition instead of inline
+     */
     #[NoAdminRequired]
     #[NoCSRFRequired]
     #[PublicPage]
-    public function one(int $fileid, bool $resumable = true): Http\Response
-    {
-        return Util::guardExDirect(function (Http\IOutput $out) use ($fileid, $resumable) {
-            $file = $this->fs->getUserFile($fileid);
+    public function one(
+        int $fileid,
+        bool $resumable = true,
+        bool $attachment = false,
+    ): Http\Response {
+        return $this->util->guardExDirect(function (Http\IOutput $out) use ($fileid, $resumable, $attachment): void {
+            /** @var \OCP\Files\File $file */
+            if ($token = $this->request->getHeader(ServiceManager::SERVICE_TOKEN_HEADER)) {
+                $file = $this->serviceManager->getServiceTokenFile($token, $fileid);
+            } else {
+                $file = $this->fs->getUserFile($fileid);
 
-            // Check if we're allowed to download the file
-            if (!$this->fs->canDownload($file)) {
-                throw new \Exception("Download forbidden: {$file->getName()}");
+                // Check if we're allowed to download the file
+                if (!$this->fs->canDownload($file)) {
+                    throw new \Exception("Download forbidden: {$file->getName()}");
+                }
             }
+
+            // Release the PHP session lock BEFORE streaming.
+            // Prevents a deadlock on simultaneous connections.
+            $this->closeSession();
 
             // Get file reading parameters
             $size = (int) $file->getSize();
@@ -206,8 +248,9 @@ final class DownloadController extends GenericApiController
             $contentLength = (0 === $size) ? 0 : ($seekEnd - $seekStart + 1);
             $out->setHeader('Content-Length: '.(string) $contentLength);
             $out->setHeader('Content-Type: '.$mimeType);
+            $out->setHeader('X-Content-Type-Options: nosniff');
 
-            // Range-seeking media players need a validator and permission to cache
+            // Range-seeking clients need a validator
             if ($etag = $file->getEtag()) {
                 $out->setHeader('ETag: "'.$etag.'"');
             }
@@ -217,17 +260,15 @@ final class DownloadController extends GenericApiController
             $out->setHeader('Cache-Control: private, max-age=3600');
 
             // Play media inline for in-browser playback; force a download for everything else
-            $filename = str_replace('"', '\"', $file->getName());
-            $disposition = $isMedia && $resumable ? 'inline' : 'attachment';
-            $out->setHeader("Content-Disposition: {$disposition}; filename=\"{$filename}\"");
-
-            // Prevent output from being buffered
-            $out->setHeader('X-Accel-Buffering: no');
+            $disposition = !$attachment && $isMedia && $resumable ? Util::DISPOSITION_INLINE : Util::DISPOSITION_ATTACHMENT;
+            $out->setHeader('Content-Disposition: '.Util::getContentDisposition($file->getName(), $disposition));
 
             // Quit if HEAD request or empty file
             if ('HEAD' === $this->request->getMethod() || 0 === $size) {
                 return;
             }
+
+            $this->prepareStreaming($out);
 
             // Open file to send
             $res = $file->fopen('rb');
@@ -235,54 +276,31 @@ final class DownloadController extends GenericApiController
                 throw new \Exception('Failed to open file on disk');
             }
 
-            // Seek to start if not zero
-            if ($seekStart > 0) {
-                fseek($res, $seekStart);
-            }
-
-            // Handle aborts manually
-            ignore_user_abort(true);
-
-            // Send 1MB at a time
-            // But send 256KB initially in case loading metadata only
-            $chunkRead = 0;
-
-            // Start output buffering
-            ob_start();
-
-            // Disable time limit
-            @set_time_limit(0);
-
-            while (!feof($res) && $seekStart <= $seekEnd) {
-                $lenLeft = $seekEnd - $seekStart + 1;
-                $buffer = fread($res, min(1024 * 1024, $lenLeft));
-                if (false === $buffer) {
-                    break;
+            try {
+                // Seek to start if not zero
+                if ($seekStart > 0 && 0 !== fseek($res, $seekStart)) {
+                    throw new \Exception('Failed to seek file');
                 }
-                $seekStart += \strlen($buffer);
-                $chunkRead += \strlen($buffer);
 
-                // Send buffer
-                $out->setOutput($buffer);
-
-                // Flush output if chunk is large enough
-                if ($chunkRead > 1024 * 512) {
-                    // Check if client disconnected
-                    if (CONNECTION_NORMAL !== connection_status() || connection_aborted()) {
+                while (!feof($res) && $seekStart <= $seekEnd) {
+                    $lenLeft = $seekEnd - $seekStart + 1;
+                    $buffer = fread($res, min(512 * 1024, $lenLeft));
+                    if (false === $buffer || '' === $buffer) {
                         break;
                     }
+                    $seekStart += \strlen($buffer);
 
-                    // Flush output
-                    ob_flush();
-                    $chunkRead = 0;
+                    // Send buffer
+                    $out->setOutput($buffer);
+                    flush();
+
+                    if (connection_aborted()) {
+                        break;
+                    }
                 }
+            } finally {
+                fclose($res);
             }
-
-            // Flush remaining output
-            ob_end_flush();
-
-            // Close file
-            fclose($res);
         });
     }
 
@@ -294,18 +312,20 @@ final class DownloadController extends GenericApiController
      */
     private function multiple(string $name, array $fileIds): Http\Response
     {
-        return Util::guardExDirect(function ($out) use ($name, $fileIds) {
-            // Disable time limit
-            @set_time_limit(0);
-
-            // Ensure we can abort the request if user stops it
-            ignore_user_abort(true);
+        return $this->util->guardExDirect(function (Http\IOutput $out) use ($name, $fileIds): void {
+            // Release the PHP session lock BEFORE streaming.
+            // Prevents a deadlock on simultaneous connections.
+            $this->closeSession();
+            $this->prepareStreaming($out);
 
             // Create zip streamer
             $streamer = new \ZipStreamer\ZipStreamer(['zip64' => true]);
 
             // Create a zip file
             $streamer->sendHeaders("{$name}.zip");
+
+            // ZipStreamer advertises ranges, but this stream is not seekable
+            $out->setHeader('Accept-Ranges: none');
 
             // Quit if HEAD request
             if ('HEAD' === $this->request->getMethod()) {
@@ -316,8 +336,8 @@ final class DownloadController extends GenericApiController
             // So we need to add a number to the end of the name
             $nameCounts = [];
 
-            /** @var ITempManager for clearing temp files */
-            $tempManager = \OC::$server->get(ITempManager::class);
+            // Live videos already requested explicitly are not added twice
+            $seen = array_flip($fileIds);
 
             // Send each file
             foreach ($fileIds as $fileId) {
@@ -325,74 +345,153 @@ final class DownloadController extends GenericApiController
                     break;
                 }
 
-                /** @var false|resource */
-                $handle = false;
+                $file = $this->addZipFile($streamer, $fileId, $nameCounts);
 
-                /** @var ?\OCP\Files\File */
-                $file = null;
+                if (null === $file) {
+                    continue;
+                }
 
-                /** @var ?string */
-                $name = (string) $fileId;
-
+                // Add the live video next to its photo
                 try {
-                    // This checks permissions
-                    $file = $this->fs->getUserFile($fileId);
-                    $name = $file->getName();
-
-                    // Check if we're allowed to download the file
-                    if (!$this->fs->canDownload($file)) {
-                        throw new \Exception("Download forbidden: {$file->getName()}");
-                    }
-
-                    // Open file
-                    $handle = $file->fopen('rb');
-                    if (false === $handle) {
-                        throw new \Exception('Failed to open file');
-                    }
-
-                    // Handle duplicate names
-                    if (isset($nameCounts[$name])) {
-                        ++$nameCounts[$name];
-
-                        // add count before extension
-                        $extpos = strrpos($name, '.');
-                        if (false === $extpos) {
-                            $name .= " ({$nameCounts[$name]})";
-                        } else {
-                            $name = substr($name, 0, $extpos)." ({$nameCounts[$name]})".substr($name, $extpos);
-                        }
-                    } else {
-                        $nameCounts[$name] = 0;
-                    }
-
-                    // Add file to zip
-                    if (!$streamer->addFileFromStream($handle, $name, [])) {
-                        throw new \Exception('Failed to add file to zip');
-                    }
+                    $live = $this->tq->getClosestLiveVideo($file);
                 } catch (\Exception $e) {
-                    // create a dummy memory file with the error message
-                    $dummy = fopen('php://memory', 'rw+');
-                    fwrite($dummy, $e->getMessage());
-                    rewind($dummy);
+                    $this->addZipError($streamer, "{$file->getName()}_live", $e, $nameCounts);
 
-                    if (!$streamer->addFileFromStream($dummy, "{$name}_error.txt", [])) {
-                        throw new \Exception('Failed to add file to zip');
-                    }
+                    continue;
+                }
 
-                    // close the dummy file
-                    fclose($dummy);
-                } finally {
-                    if (false !== $handle) {
-                        fclose($handle);
-                    }
-
-                    // Clear any temp files
-                    $tempManager->clean();
+                if ($live && !isset($seen[$live->getId()])) {
+                    $seen[$live->getId()] = true;
+                    $this->addZipFile($streamer, $live->getId(), $nameCounts);
                 }
             }
 
             // Done
             $streamer->finalize();
         });
+    }
+
+    /**
+     * Add one file to the zip, or an error file in its place.
+     *
+     * @return ?\OCP\Files\File the added file or null on failure
+     */
+    private function addZipFile(\ZipStreamer\ZipStreamer $streamer, int $fileId, array &$nameCounts): ?\OCP\Files\File
+    {
+        /** @var false|resource */
+        $handle = false;
+
+        $name = (string) $fileId;
+
+        try {
+            // This checks permissions
+            $file = $this->fs->getUserFile($fileId);
+            $name = $file->getName();
+
+            // Check if we're allowed to download the file
+            if (!$this->fs->canDownload($file)) {
+                throw new \Exception("Download forbidden: {$file->getName()}");
+            }
+
+            // Open file
+            $handle = $file->fopen('rb');
+            if (false === $handle) {
+                throw new \Exception('Failed to open file');
+            }
+
+            // Handle duplicate names
+            $name = $this->uniqueZipName($name, $nameCounts);
+
+            // Add file to zip
+            if (!$streamer->addFileFromStream($handle, $name, ['timestamp' => $file->getMTime()])) {
+                throw new \Exception('Failed to add file to zip');
+            }
+
+            return $file;
+        } catch (\Exception $e) {
+            $this->addZipError($streamer, $name, $e, $nameCounts);
+
+            return null;
+        } finally {
+            if (false !== $handle) {
+                fclose($handle);
+            }
+
+            // Clear any temp files
+            $this->tempManager->clean();
+        }
+    }
+
+    /**
+     * Add a dummy file with the error message to the zip.
+     */
+    private function addZipError(\ZipStreamer\ZipStreamer $streamer, string $name, \Exception $e, array &$nameCounts): void
+    {
+        $dummy = fopen('php://memory', 'rw+');
+        if (false === $dummy) {
+            throw new \Exception('Failed to add file to zip');
+        }
+
+        try {
+            fwrite($dummy, $e->getMessage());
+            rewind($dummy);
+
+            $errorName = $this->uniqueZipName("{$name}_error.txt", $nameCounts);
+            if (!$streamer->addFileFromStream($dummy, $errorName, [])) {
+                throw new \Exception('Failed to add file to zip');
+            }
+        } finally {
+            fclose($dummy);
+        }
+    }
+
+    private function uniqueZipName(string $name, array &$nameCounts): string
+    {
+        $original = $name;
+        $count = $nameCounts[$original] ?? 0;
+        $extpos = strrpos($original, '.');
+        while (isset($nameCounts[$name])) {
+            ++$count;
+            $name = false === $extpos
+                ? "{$original} ({$count})"
+                : substr($original, 0, $extpos)." ({$count})".substr($original, $extpos);
+        }
+        $nameCounts[$original] = $count;
+        $nameCounts[$name] = 0;
+
+        return $name;
+    }
+
+    private function closeSession(): void
+    {
+        try {
+            $this->session->close();
+        } catch (\Throwable) {
+            // best effort; streaming must not fail on this
+        }
+    }
+
+    private function prepareStreaming(Http\IOutput $out): void
+    {
+        // Do not die silently without cleanup, but poll for client.
+        ignore_user_abort(true);
+        @set_time_limit(0);
+        @ini_set('zlib.output_compression', '0');
+
+        // Prevent output from being buffered, so flush() reaches the client.
+        // Must run before ZipStreamer::sendHeaders, which aborts
+        // if the output buffer already contains text.
+        $out->setHeader('X-Accel-Buffering: no');
+        while (ob_get_level() > 0) {
+            if (!@ob_end_clean()) {
+                break;
+            }
+        }
+    }
+
+    /** Cache for download handles. */
+    private function getCache(): ICache
+    {
+        return $this->cacheFactory->createDistributed('memories:downloads');
     }
 }

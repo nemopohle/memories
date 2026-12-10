@@ -39,8 +39,17 @@ e2e_generate_datasets() {
         echo "Generating image dataset..."
         npx tsx e2e/dataset-gen.ts
 
+        # Livephoto for rendering tests.
         mkdir -p "$E2E_DATASET_CACHE/primary/for-livephoto"
         cp "$MEMORIES_DIR/tests/assets/apple_h264_boy_01."* "$E2E_DATASET_CACHE/primary/for-livephoto/"
+
+        # Standalone video for video filter tests.
+        mkdir -p "$E2E_DATASET_CACHE/primary/for-vid"
+        cp "$MEMORIES_DIR/tests/assets/unknown_01.mp4" "$E2E_DATASET_CACHE/primary/for-vid/clip.mp4"
+
+        # Equirectangular panorama for sphere viewer tests (copied, not generated).
+        mkdir -p "$E2E_DATASET_CACHE/primary/for-sphere"
+        cp "$MEMORIES_DIR/tests/assets/unknown_pano_01.jpg" "$E2E_DATASET_CACHE/primary/for-sphere/"
     fi
 }
 
@@ -76,8 +85,8 @@ e2e_setup_ci() {
             --database-name="nextcloud" \
             --database-host="127.0.0.1" \
             --database-port="$NC_DB_PORT" \
-            --database-user="db_user" \
-            --database-pass="db_password" \
+            --database-user="$NC_DB_USER" \
+            --database-pass="$NC_DB_PASS" \
             --admin-user="admin" \
             --admin-pass="password"
     fi
@@ -121,6 +130,15 @@ e2e_setup_ci() {
 
     # Run repair steps.
     occ maintenance:repair
+
+    # Add missing database indices.
+    occ db:add-missing-indices
+
+    # Assert that we are running with full compatibility.
+    if [ "$(occ config:system:get memories.db.triggers.fcu)" != "true" ]; then
+        echo "ERROR: filecache trigger creation failed" >&2
+        return 1
+    fi
 
     # Enable Nextcloud debug mode.
     occ config:system:set --type bool --value true debug
@@ -293,17 +311,6 @@ e2e_main() {
     npx playwright test "${run_args[@]}"
     local PW_EXIT=$?
     set -e
-
-    # Post process video if enabled
-    if [ "${E2E_VIDEO:-0}" = "1" ]; then
-        echo "Post-processing Playwright videos..."
-        npx tsx e2e/video-postprocess.ts
-
-        if [ -n "$CI" ]; then
-            mv "$MEMORIES_DIR/playwright-results.mp4" \
-                "$MEMORIES_DIR/video-${NC_DB_TYPE}-${PHP_VERSION}-${NC_VERSION}.mp4"
-        fi
-    fi
 
     return "$PW_EXIT"
 }

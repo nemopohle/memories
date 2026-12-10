@@ -11,9 +11,9 @@
     role="button"
     tabindex="0"
     :aria-label="ariaLabel"
-    @click="$emit('click', person)"
-    @keydown.enter="$emit('click', person)"
-    @keydown.space.prevent="$emit('click', person)"
+    @click="emit('click', person)"
+    @keydown.enter="emit('click', person)"
+    @keydown.space.prevent="emit('click', person)"
   >
     <div class="portrait">
       <img v-if="portrait && !portraitFailed" :src="portrait" :alt="person.name" @error="portraitFailed = true" />
@@ -38,10 +38,10 @@
   </div>
 </template>
 
-<script lang="ts">
-import { defineComponent, type PropType } from 'vue';
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 
-import { translate as t } from '@services/l10n';
+import { t } from '@services/l10n';
 import * as dav from '@services/dav';
 
 import type { IGenealogyPerson } from '@typings';
@@ -51,103 +51,101 @@ import ImageIcon from 'vue-material-design-icons/Image.vue';
 
 import { CARD_HEIGHT, CARD_WIDTH } from './layout';
 
-export default defineComponent({
+defineOptions({
   name: 'PersonCard',
-
-  components: { AccountIcon, ImageIcon },
-
-  props: {
-    person: {
-      type: Object as PropType<IGenealogyPerson>,
-      required: true,
-    },
-    /** Position in the layout; omitted when the card is used outside the graph */
-    x: { type: Number, default: null },
-    y: { type: Number, default: null },
-    /** Number of photos of the mapped Memories person, if known */
-    photoCount: { type: Number, default: 0 },
-    /** Highlighted as the person the view is centred on */
-    focused: { type: Boolean, default: false },
-  },
-
-  emits: {
-    click: (person: IGenealogyPerson) => true,
-  },
-
-  data: () => ({
-    portraitFailed: false,
-  }),
-
-  computed: {
-    style(): Record<string, string> {
-      if (this.x === null || this.y === null) return {};
-
-      return {
-        position: 'absolute',
-        left: `${this.x}px`,
-        top: `${this.y}px`,
-        width: `${CARD_WIDTH}px`,
-        height: `${CARD_HEIGHT}px`,
-      };
-    },
-
-    /**
-     * The portrait comes from the mapped Memories person, cropped to their
-     * face by the same endpoint the people views use. Without a mapping the
-     * card shows a neutral icon; a person is drawn either way.
-     */
-    portrait(): string | null {
-      const mapping = this.person.mapping;
-      if (!mapping) return null;
-
-      return dav.personPortraitUrl(mapping.backend, mapping.cluster_id);
-    },
-
-    displayName(): string {
-      return this.person.name || t('memories', 'Unknown');
-    },
-
-    life(): string {
-      const birth = this.person.birth.y?.toString() ?? '';
-      const death = this.person.death.y?.toString() ?? '';
-
-      if (!birth && !death) return '';
-      if (birth && !death) return this.person.death.date ? `${birth} – ` : `* ${birth}`;
-      if (!birth && death) return `† ${death}`;
-
-      return `${birth} – ${death}`;
-    },
-
-    /** Only the first part of the place, so the card stays readable */
-    place(): string {
-      return (this.person.birth.place || '').split(',')[0].trim();
-    },
-
-    sexClass(): string {
-      return this.person.sex === 'M' ? 'm' : this.person.sex === 'F' ? 'f' : 'u';
-    },
-
-    ariaLabel(): string {
-      return [this.displayName, this.life].filter(Boolean).join(', ');
-    },
-
-    photosTitle(): string {
-      return t('memories', '{n} photos in Memories', { n: this.photoCount });
-    },
-
-    inactiveTitle(): string {
-      return t('memories', 'This person was not in the last imported GEDCOM file');
-    },
-  },
-
-  watch: {
-    'person.mapping'() {
-      this.portraitFailed = false;
-    },
-  },
-
-  methods: { t },
 });
+
+const props = withDefaults(
+  defineProps<{
+    person: IGenealogyPerson;
+    /** Position in the layout; omitted when the card is used outside the graph */
+    x?: number | null;
+    y?: number | null;
+    /** Number of photos of the mapped Memories person, if known */
+    photoCount?: number;
+    /** Highlighted as the person the view is centred on */
+    focused?: boolean;
+  }>(),
+  {
+    x: null,
+    y: null,
+    photoCount: 0,
+    focused: false,
+  },
+);
+
+const emit = defineEmits<{
+  click: [person: IGenealogyPerson];
+}>();
+
+const portraitFailed = ref(false);
+
+const style = computed((): Record<string, string> => {
+  if (props.x === null || props.y === null) return {};
+
+  return {
+    position: 'absolute',
+    left: `${props.x}px`,
+    top: `${props.y}px`,
+    width: `${CARD_WIDTH}px`,
+    height: `${CARD_HEIGHT}px`,
+  };
+});
+
+/**
+ * The portrait comes from the mapped Memories person, cropped to their
+ * face by the same endpoint the people views use. Without a mapping the
+ * card shows a neutral icon; a person is drawn either way.
+ */
+const portrait = computed((): string | null => {
+  const mapping = props.person.mapping;
+  if (!mapping) return null;
+
+  return dav.personPortraitUrl(mapping.backend, mapping.cluster_id);
+});
+
+const displayName = computed((): string => {
+  return props.person.name || t('memories', 'Unknown');
+});
+
+const life = computed((): string => {
+  const birth = props.person.birth.y?.toString() ?? '';
+  const death = props.person.death.y?.toString() ?? '';
+
+  if (!birth && !death) return '';
+  if (birth && !death) return props.person.death.date ? `${birth} – ` : `* ${birth}`;
+  if (!birth && death) return `† ${death}`;
+
+  return `${birth} – ${death}`;
+});
+
+/** Only the first part of the place, so the card stays readable */
+const place = computed((): string => {
+  return (props.person.birth.place || '').split(',')[0].trim();
+});
+
+const sexClass = computed((): string => {
+  return props.person.sex === 'M' ? 'm' : props.person.sex === 'F' ? 'f' : 'u';
+});
+
+const ariaLabel = computed((): string => {
+  return [displayName.value, life.value].filter(Boolean).join(', ');
+});
+
+const photosTitle = computed((): string => {
+  return t('memories', '{n} photos in Memories', { n: props.photoCount });
+});
+
+const inactiveTitle = computed((): string => {
+  return t('memories', 'This person was not in the last imported GEDCOM file');
+});
+
+watch(
+  () => props.person.mapping,
+  () => {
+    portraitFailed.value = false;
+  },
+);
 </script>
 
 <style lang="scss" scoped>
