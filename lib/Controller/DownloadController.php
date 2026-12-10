@@ -27,6 +27,7 @@ use OCA\Memories\AppInfo\Application;
 use OCA\Memories\Db\FsManager;
 use OCA\Memories\Db\TimelineQuery;
 use OCA\Memories\Exceptions;
+use OCA\Memories\Service\BulkDownload;
 use OCA\Memories\Service\ServiceManager;
 use OCA\Memories\Util;
 use OCP\AppFramework\ApiController;
@@ -56,6 +57,7 @@ final class DownloadController extends ApiController
         protected ServiceManager $serviceManager,
         protected ISession $session,
         protected Util $util,
+        protected BulkDownload $bulkDownload,
     ) {
         parent::__construct(Application::APPNAME, $request);
     }
@@ -305,6 +307,80 @@ final class DownloadController extends ApiController
     }
 
     /**
+     * Number and size of the files of each bulk download.
+     */
+    #[NoAdminRequired]
+    public function bulkSummary(): Http\Response
+    {
+        return $this->util->guardEx(fn () => new JSONResponse($this->bulkDownload->summary(), Http::STATUS_OK));
+    }
+
+    /**
+     * Download every video, photo or document, or all of them, as one zip.
+     *
+     * The zip is streamed as it is written: one file is read at a time and
+     * sent on, nothing is buffered or stored on the server, so the size is
+     * not limited by memory or disk. The files are stored without
+     * compression, since photos, videos and PDFs are compressed already and
+     * deflating them again would only cost CPU. Paths inside the zip are the
+     * paths in Nextcloud, so the folder structure is kept and equal names in
+     * different folders do not collide.
+     *
+     * A plain link to this URL starts the download in the browser, which
+     * writes it straight to disk.
+     */
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function bulk(string $kind): Http\Response
+    {
+        if (!\in_array($kind, BulkDownload::KINDS, true)) {
+            return new JSONResponse(['message' => 'Unknown download'], Http::STATUS_NOT_FOUND);
+        }
+
+        // Collect before streaming, so an error can still be a proper response
+        try {
+            $fileIds = $this->bulkDownload->fileIds($kind);
+            $userFolder = $this->util->getUserFolder();
+        } catch (\Exception $e) {
+            return new JSONResponse(['message' => $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
+        }
+
+        $names = [
+            'videos' => 'Videos',
+            'photos' => 'Bilder',
+            'documents' => 'Dokumente',
+            'all' => 'Alles',
+        ];
+        $name = 'Familie - '.$names[$kind].' - '.date('Y-m-d');
+
+        return $this->util->guardExDirect(function (Http\IOutput $out) use ($name, $fileIds, $userFolder): void {
+            $this->closeSession();
+            $this->prepareStreaming($out);
+
+            $streamer = new \ZipStreamer\ZipStreamer(['zip64' => true]);
+            $streamer->sendHeaders("{$name}.zip");
+            $out->setHeader('Accept-Ranges: none');
+
+            if ('HEAD' === $this->request->getMethod()) {
+                return;
+            }
+
+            $nameCounts = [];
+            $pathOf = static fn (\OCP\Files\File $file): string => ltrim((string) $userFolder->getRelativePath($file->getPath()), '/');
+
+            foreach ($fileIds as $fileId) {
+                if (connection_aborted()) {
+                    break;
+                }
+
+                $this->addZipFile($streamer, $fileId, $nameCounts, $pathOf);
+            }
+
+            $streamer->finalize();
+        });
+    }
+
+    /**
      * Download multiple files.
      *
      * @param string $name    Name of zip file
@@ -376,8 +452,12 @@ final class DownloadController extends ApiController
      *
      * @return ?\OCP\Files\File the added file or null on failure
      */
-    private function addZipFile(\ZipStreamer\ZipStreamer $streamer, int $fileId, array &$nameCounts): ?\OCP\Files\File
-    {
+    private function addZipFile(
+        \ZipStreamer\ZipStreamer $streamer,
+        int $fileId,
+        array &$nameCounts,
+        ?callable $nameOf = null,
+    ): ?\OCP\Files\File {
         /** @var false|resource */
         $handle = false;
 
@@ -386,7 +466,7 @@ final class DownloadController extends ApiController
         try {
             // This checks permissions
             $file = $this->fs->getUserFile($fileId);
-            $name = $file->getName();
+            $name = null !== $nameOf ? $nameOf($file) : $file->getName();
 
             // Check if we're allowed to download the file
             if (!$this->fs->canDownload($file)) {

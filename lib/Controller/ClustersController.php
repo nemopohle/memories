@@ -105,6 +105,67 @@ final class ClustersController extends ApiController
     }
 
     /**
+     * List the photos of a cluster that can become its cover.
+     *
+     * This is what the portrait picker of the family tree offers: every
+     * photo of the person, newest first, each shown cropped to the face.
+     */
+    #[NoAdminRequired]
+    public function covers(string $backend, string $name): Http\Response
+    {
+        return $this->util->guardEx(function () use ($backend, $name) {
+            $this->init($backend);
+
+            $photos = $this->backend->getPhotos($name, 500);
+
+            $fileids = [];
+            foreach ($photos as $photo) {
+                $fileids[$this->backend->getFileId($photo)] = true;
+            }
+
+            return new JSONResponse(array_keys($fileids), Http::STATUS_OK);
+        });
+    }
+
+    /**
+     * Preview of one photo of a cluster, cropped as it would be as cover.
+     */
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function coverPreview(string $backend, string $name, int $fileid): Http\Response
+    {
+        return $this->util->guardEx(function () use ($backend, $name, $fileid) {
+            $this->init($backend);
+
+            $photos = $this->backend->getPhotos($name, 1, $fileid);
+            if (empty($photos)) {
+                throw Exceptions::NotFound('photo');
+            }
+
+            foreach ($photos as $photo) {
+                try {
+                    $file = $this->fs->getUserFile($this->backend->getFileId($photo));
+                    $file = $this->previewManager->getPreview($file, 1024, 1024, false);
+
+                    [$blob, $mimetype] = $this->backend->getPreviewBlob($file, $photo);
+                    if (empty($blob)) {
+                        continue;
+                    }
+
+                    $response = new DataDisplayResponse($blob, Http::STATUS_OK, ['Content-Type' => $mimetype]);
+                    $response->cacheFor(3600 * 24, false, false);
+
+                    return $response;
+                } catch (\Exception) {
+                    continue;
+                }
+            }
+
+            throw Exceptions::NotFound('preview');
+        });
+    }
+
+    /**
      * Set the cover image for a cluster.
      */
     #[NoAdminRequired]

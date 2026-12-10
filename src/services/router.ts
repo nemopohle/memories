@@ -42,6 +42,13 @@ export const routes = {
     props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'Documents') }),
   },
 
+  Downloads: {
+    path: '/downloads',
+    component: () => import('@components/Downloads.vue'),
+    name: 'downloads',
+    props: (route: RouteLocationNormalized) => ({ rootTitle: t('memories', 'Downloads') }),
+  },
+
   Genealogy: {
     path: '/genealogy',
     // Loaded on demand: the family tree brings its own views along and only

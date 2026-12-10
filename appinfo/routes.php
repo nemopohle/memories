@@ -19,6 +19,7 @@ return [
         ['name' => 'Page#videos', 'url' => '/videos', 'verb' => 'GET'],
         ['name' => 'Page#documents', 'url' => '/documents', 'verb' => 'GET'],
         ['name' => 'Page#genealogy', 'url' => '/genealogy', 'verb' => 'GET'],
+        ['name' => 'Page#downloads', 'url' => '/downloads', 'verb' => 'GET'],
         ['name' => 'Page#archive', 'url' => '/archive', 'verb' => 'GET'],
         ['name' => 'Page#trash', 'url' => '/trash', 'verb' => 'GET'],
         ['name' => 'Page#thisday', 'url' => '/thisday', 'verb' => 'GET'],
@@ -80,6 +81,8 @@ return [
         ['name' => 'Clusters#list', 'url' => '/api/clusters/{backend}', 'verb' => 'GET'],
         ['name' => 'Clusters#preview', 'url' => '/api/clusters/{backend}/preview', 'verb' => 'GET'],
         ['name' => 'Clusters#setCover', 'url' => '/api/clusters/{backend}/set-cover', 'verb' => 'POST'],
+        ['name' => 'Clusters#covers', 'url' => '/api/clusters/{backend}/covers', 'verb' => 'GET'],
+        ['name' => 'Clusters#coverPreview', 'url' => '/api/clusters/{backend}/cover-preview', 'verb' => 'GET'],
         ['name' => 'Clusters#download', 'url' => '/api/clusters/{backend}/download', 'verb' => 'POST'],
 
         ['name' => 'Tags#set', 'url' => '/api/tags/set/{id}', 'verb' => 'PATCH'],
@@ -104,6 +107,8 @@ return [
         ['name' => 'Video#livephoto', 'url' => '/api/video/livephoto/{fileid}', 'verb' => 'GET'],
         ['name' => 'Video#bridge', 'url' => '/api/video/bridge/{fileid}', 'verb' => 'GET'],
 
+        ['name' => 'Download#bulkSummary', 'url' => '/api/bulk-download', 'verb' => 'GET'],
+        ['name' => 'Download#bulk', 'url' => '/api/bulk-download/{kind}', 'verb' => 'GET'],
         ['name' => 'Download#request', 'url' => '/api/download', 'verb' => 'POST'],
         ['name' => 'Download#file', 'url' => '/api/download/{handle}', 'verb' => 'GET'],
         ['name' => 'Download#one', 'url' => '/api/stream/{fileid}', 'verb' => 'GET'],

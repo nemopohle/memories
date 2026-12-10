@@ -187,6 +187,22 @@ export class API {
     return API.Q(gen(`${BASE}/clusters/${backend}/preview`), { name, cover, cover_etag });
   }
 
+  static BULK_DOWNLOAD_SUMMARY() {
+    return gen(`${BASE}/bulk-download`);
+  }
+
+  static BULK_DOWNLOAD(kind: string) {
+    return gen(`${BASE}/bulk-download/{kind}`, { kind });
+  }
+
+  static CLUSTER_COVERS(backend: ClusterTypes, name: string | number) {
+    return API.Q(gen(`${BASE}/clusters/${backend}/covers`), { name });
+  }
+
+  static CLUSTER_COVER_PREVIEW(backend: ClusterTypes, name: string | number, fileid: number) {
+    return API.Q(gen(`${BASE}/clusters/${backend}/cover-preview`), { name, fileid });
+  }
+
   static CLUSTER_SET_COVER(backend: ClusterTypes) {
     return gen(`${BASE}/clusters/${backend}/set-cover`);
   }

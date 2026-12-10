@@ -114,6 +114,7 @@
             @focus="openPerson"
             @assign="assign"
             @hide="setHidden"
+            @portrait="portraitOf = $event"
           />
         </div>
       </template>
@@ -127,6 +128,8 @@
       <!-- Import and history -->
       <TreeManager v-else :tree="tree" :archives="archives" @changed="reload" />
     </div>
+
+    <PortraitPicker :person="portraitOf" @close="portraitOf = null" />
 
     <MemoriesPersonPicker
       :open="assigning !== null"
@@ -149,6 +152,7 @@ import XLoadingIcon from '@components/XLoadingIcon.vue';
 
 import TreeGraph from './TreeGraph.vue';
 import PersonDetail from './PersonDetail.vue';
+import PortraitPicker from './PortraitPicker.vue';
 import MappingTable from './MappingTable.vue';
 import ConflictList from './ConflictList.vue';
 import TreeManager from './TreeManager.vue';
@@ -201,6 +205,9 @@ let observer: ResizeObserver | null = null;
 const conflictCount = ref(0);
 
 const assigning = ref<IGenealogyPerson | null>(null);
+
+/** Person whose portrait is being chosen */
+const portraitOf = ref<IGenealogyPerson | null>(null);
 
 /** Admins only: draw the hidden branches too, dimmed */
 const showHidden = ref(false);

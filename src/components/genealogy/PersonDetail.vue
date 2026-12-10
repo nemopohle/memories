@@ -19,6 +19,10 @@
           <template #icon><ImageIcon :size="18" /></template>
           {{ t('memories', 'Show media') }}
         </NcButton>
+        <NcButton variant="tertiary" @click="emit('portrait', person)">
+          <template #icon><PortraitIcon :size="18" /></template>
+          {{ t('memories', 'Change portrait') }}
+        </NcButton>
       </div>
 
       <div class="mapping unmapped" v-else>
@@ -115,6 +119,7 @@ import ImageIcon from 'vue-material-design-icons/Image.vue';
 import AccountIcon from 'vue-material-design-icons/Account.vue';
 import EyeIcon from 'vue-material-design-icons/Eye.vue';
 import EyeOffIcon from 'vue-material-design-icons/EyeOff.vue';
+import PortraitIcon from 'vue-material-design-icons/AccountBoxOutline.vue';
 
 defineOptions({
   name: 'PersonDetail',
@@ -145,6 +150,7 @@ const emit = defineEmits<{
   focus: [person: IGenealogyPerson];
   assign: [person: IGenealogyPerson];
   hide: [person: IGenealogyPerson, hidden: boolean];
+  portrait: [person: IGenealogyPerson];
 }>();
 
 const router = useRouter();
@@ -270,6 +276,10 @@ function lifeOf(person: IGenealogyPerson): string {
 
     .mapping {
       min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
 
       .name {
         font-weight: 500;

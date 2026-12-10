@@ -1,4 +1,5 @@
 import axios from '@nextcloud/axios';
+import { ref } from 'vue';
 import { getCurrentUser } from '@nextcloud/auth';
 
 import { API } from '@services/API';
@@ -212,7 +213,33 @@ export async function resolveConflict(
  * permission check are exactly the ones the people views already use.
  */
 export function personPortraitUrl(backend: IGenealogyBackend, clusterId: string): string {
-  return API.CLUSTER_PREVIEW(backend, clusterId, 0, '');
+  // The version makes the browser fetch the portrait again after it changed
+  return API.Q(API.CLUSTER_PREVIEW(backend, clusterId, 0, ''), { v: portraitVersion.value || undefined });
+}
+
+/** Bumped whenever a portrait was changed, see personPortraitUrl */
+export const portraitVersion = ref(0);
+
+/** Photos of a Memories person that can become their portrait. */
+export async function getPortraitChoices(backend: IGenealogyBackend, clusterId: string): Promise<number[]> {
+  const res = await axios.get<number[]>(API.CLUSTER_COVERS(backend, clusterId));
+  return res.data;
+}
+
+/** One photo of a person, cropped to their face as a portrait would be. */
+export function portraitChoiceUrl(backend: IGenealogyBackend, clusterId: string, fileid: number): string {
+  return API.CLUSTER_COVER_PREVIEW(backend, clusterId, fileid);
+}
+
+/**
+ * Make a photo the portrait of a person.
+ *
+ * The portrait is the cover of the Memories person, so this changes the
+ * picture in the people views as well, which is the same person.
+ */
+export async function setPortrait(backend: IGenealogyBackend, clusterId: string, fileid: number): Promise<void> {
+  await axios.post(API.CLUSTER_SET_COVER(backend), { name: clusterId, fileid });
+  portraitVersion.value = Date.now();
 }
 
 /**
