@@ -1,5 +1,6 @@
 import axios from '@nextcloud/axios';
-import { generateUrl } from '@nextcloud/router';
+import { getCurrentUser } from '@nextcloud/auth';
+import { generateRemoteUrl, generateUrl } from '@nextcloud/router';
 
 import { API } from '@services/API';
 
@@ -36,6 +37,38 @@ export async function getDocuments(
 
   const res = await axios.get<IDocumentPage>(url);
   return res.data;
+}
+
+/**
+ * Name of a document for display: without the extension, and without the
+ * "_Original" of a scan that has a transcription.
+ */
+export function documentTitle(doc: IDocument): string {
+  let name = doc.basename;
+  const dot = name.lastIndexOf('.');
+  if (dot > 0) name = name.substring(0, dot);
+  if (doc.text) name = name.replace(/_Original$/, '');
+
+  return name.replace(/_/g, ' ');
+}
+
+/**
+ * URL of the Nextcloud PDF viewer page showing one file.
+ *
+ * This is the page files_pdfviewer itself puts in its iframe, so a PDF
+ * looks the same here as in the Files app.
+ *
+ * @param path Path relative to the user folder
+ */
+export function pdfViewerUrl(path: string): string {
+  const uid = getCurrentUser()?.uid ?? '';
+  const encoded = path
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+  const file = generateRemoteUrl(`dav/files/${encodeURIComponent(uid)}${encoded.startsWith('/') ? '' : '/'}${encoded}`);
+
+  return generateUrl('/apps/files_pdfviewer/?file={file}', { file: new URL(file).pathname });
 }
 
 /** Check whether a document can be shown in the Memories viewer. */

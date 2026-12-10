@@ -23,6 +23,11 @@
       />
 
       <component v-else :is="icon" class="icon" :size="42" />
+
+      <span class="text-badge" v-if="data.text" :title="t('memories', 'With transcription')">
+        <TextIcon :size="14" />
+        {{ t('memories', 'Text') }}
+      </span>
     </div>
 
     <div class="name">{{ title }}</div>
@@ -36,12 +41,15 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 import XImg from '@components/frame/XImg.vue';
 
 import { getPreviewUrl } from '@services/utils/preview';
+import { documentTitle } from '@services/dav/documents';
+import { translate as t } from '@services/l10n';
 
 import type { IDocument, IPhoto } from '@typings';
 
 import FileDocumentIcon from 'vue-material-design-icons/FileDocumentOutline.vue';
 import FileImageIcon from 'vue-material-design-icons/FileImageOutline.vue';
 import FilePdfIcon from 'vue-material-design-icons/FilePdfBox.vue';
+import TextIcon from 'vue-material-design-icons/TextBoxOutline.vue';
 
 defineOptions({
   name: 'Document',
@@ -95,11 +103,7 @@ const previewUrl = computed(() =>
 );
 
 /** File name without the extension, which is just noise in a gallery */
-const title = computed(() => {
-  const name = props.data.basename;
-  const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.substring(0, dot) : name;
-});
+const title = computed(() => documentTitle(props.data));
 
 const tooltip = computed(() => (props.data.label ? `${props.data.label}${props.data.filename}` : props.data.filename));
 
@@ -147,6 +151,21 @@ function disconnect() {
 
     > .icon {
       opacity: 0.4;
+    }
+
+    > .text-badge {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 7px 1px 5px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--color-primary-element-text);
+      background-color: var(--color-primary-element);
     }
   }
 

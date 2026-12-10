@@ -82,4 +82,16 @@ final class DocumentsTest extends TestCase
 
         self::assertSame([], Documents::dropNested([]));
     }
+
+    public function testTranscriptionNames(): void
+    {
+        self::assertSame('Brief_1943_Text.pdf', Documents::textNameFor('Brief_1943_Original.pdf'));
+        self::assertSame('Brief_1943_Original.pdf', Documents::originalNameFor('Brief_1943_Text.pdf'));
+
+        // Files that do not follow the convention have no partner
+        self::assertNull(Documents::textNameFor('Brief_1943.pdf'));
+        self::assertNull(Documents::textNameFor('Brief_1943_Text.pdf'));
+        self::assertNull(Documents::originalNameFor('Brief_1943_Original.pdf'));
+        self::assertNull(Documents::originalNameFor('Kontext.pdf'));
+    }
 }

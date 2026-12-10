@@ -44,6 +44,15 @@
         <XLoadingIcon v-if="pending" />
       </div>
     </template>
+
+    <DocumentViewer
+      v-if="viewing !== null"
+      v-model:index="viewing"
+      :docs="pdfs"
+      :has-more="!done"
+      @close="viewing = null"
+      @more="viewNext"
+    />
   </div>
 </template>
 
@@ -55,6 +64,7 @@ import NcButton from '@nextcloud/vue/components/NcButton';
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent';
 
 import Document from '@components/frame/Document.vue';
+import DocumentViewer from '@components/DocumentViewer.vue';
 import XLoadingIcon from '@components/XLoadingIcon.vue';
 
 import { translate as t } from '@services/l10n';
@@ -86,7 +96,12 @@ const documents = ref<IDocument[]>([]);
 /** Position of the next page, or null if the end was reached */
 let cursor: IDocumentCursor | null = null;
 /** Whether the current listing is exhausted */
-let done = false;
+const done = ref(false);
+/** Index into the PDFs of the one open in the document viewer */
+const viewing = ref<number | null>(null);
+
+/** The PDFs loaded so far; these open in the document viewer */
+const pdfs = computed((): IDocument[] => documents.value.filter(isPdf));
 /** Incremented on reload to discard responses of the previous listing */
 let listing = 0;
 let observer: IntersectionObserver | null = null;
@@ -144,12 +159,12 @@ function reload() {
   listing++;
   documents.value = [];
   cursor = null;
-  done = false;
+  done.value = false;
   loadMore();
 }
 
 async function loadMore() {
-  if (done || pending.value) return;
+  if (done.value || pending.value) return;
 
   const current = listing;
 
@@ -171,13 +186,13 @@ async function loadMore() {
   }
 
   if (!page) {
-    done = true; // do not hammer the server
+    done.value = true; // do not hammer the server
     return;
   }
 
   documents.value.push(...page.files);
   cursor = page.next;
-  done = !page.next;
+  done.value = !page.next;
 
   // The page may be shorter than the viewport; re-attaching the observer
   // fires it again right away if the sentinel is still visible.
@@ -190,7 +205,7 @@ function observeSentinel() {
   observer?.disconnect();
   observer = null;
 
-  if (!sentinel.value || done || typeof IntersectionObserver === 'undefined') return;
+  if (!sentinel.value || done.value || typeof IntersectionObserver === 'undefined') return;
 
   observer = new IntersectionObserver(
     (entries) => {
@@ -203,13 +218,28 @@ function observeSentinel() {
   observer.observe(sentinel.value);
 }
 
+function isPdf(doc: IDocument): boolean {
+  return doc.mimetype === 'application/pdf';
+}
+
+/** Page past the last PDF loaded, loading more documents first */
+async function viewNext() {
+  const count = pdfs.value.length;
+  while (pdfs.value.length === count && !done.value) {
+    await loadMore();
+    if (pending.value) return; // a load was already running
+  }
+
+  if (viewing.value !== null && pdfs.value.length > count) viewing.value = count;
+}
+
 /**
  * Documents of this filter that the Nextcloud viewer shows, so the
  * overlay can page through them. Images are left out; those go to the
  * Memories viewer instead.
  */
 function overlayList(): dav.IViewerFileInfo[] {
-  return documents.value.filter((d) => !dav.isViewableDocument(d)).map(dav.documentAsFileInfo);
+  return documents.value.filter((d) => !dav.isViewableDocument(d) && !isPdf(d)).map(dav.documentAsFileInfo);
 }
 
 /** Let the overlay page past the documents loaded so far */
@@ -219,7 +249,7 @@ async function overlayLoadMore(): Promise<dav.IViewerFileInfo[]> {
 
   return documents.value
     .slice(loaded)
-    .filter((d) => !dav.isViewableDocument(d))
+    .filter((d) => !dav.isViewableDocument(d) && !isPdf(d))
     .map(dav.documentAsFileInfo);
 }
 
@@ -230,6 +260,11 @@ async function overlayLoadMore(): Promise<dav.IViewerFileInfo[]> {
  * the Nextcloud viewer, which overlays them on the page just the same.
  */
 function open(doc: IDocument) {
+  if (isPdf(doc)) {
+    viewing.value = pdfs.value.findIndex((d) => d.fileid === doc.fileid);
+    return;
+  }
+
   if (!dav.isViewableDocument(doc)) {
     dav.openDocument(doc, overlayList(), overlayLoadMore);
     return;

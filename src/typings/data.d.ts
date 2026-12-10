@@ -157,6 +157,17 @@ declare module '@typings' {
     w?: number;
     /** Height of the image, if it is indexed */
     h?: number;
+    /** Transcription of a scanned original ("x_Original.pdf" → "x_Text.pdf") */
+    text?: IDocumentText | null;
+  };
+
+  /** The transcription that belongs to a scanned original */
+  export type IDocumentText = {
+    fileid: number;
+    path: string;
+    basename: string;
+    etag: string;
+    size: number;
   };
 
   /** Opaque position inside the document listing */

@@ -43,6 +43,12 @@ final class Documents
     /** Largest page a client may ask for. */
     public const MAX_PAGE_SIZE = 500;
 
+    /** Suffix of a scanned original that has a transcription next to it. */
+    public const ORIGINAL_SUFFIX = '_Original.pdf';
+
+    /** Suffix of the transcription of an original. */
+    public const TEXT_SUFFIX = '_Text.pdf';
+
     /** How long the discovered document roots are cached. */
     private const ROOT_CACHE_TTL = 60 * 60;
 
@@ -104,6 +110,27 @@ final class Documents
         ), static fn (string $mime) => '' !== $mime));
 
         return $mimes ?: ['application/pdf', 'image/jpeg'];
+    }
+
+    /**
+     * Name of the transcription that belongs to an original, if the name
+     * follows the convention "<name>_Original.pdf" / "<name>_Text.pdf".
+     */
+    public static function textNameFor(string $name): ?string
+    {
+        return str_ends_with($name, self::ORIGINAL_SUFFIX)
+            ? substr($name, 0, -\strlen(self::ORIGINAL_SUFFIX)).self::TEXT_SUFFIX
+            : null;
+    }
+
+    /**
+     * Name of the original a transcription belongs to, if any.
+     */
+    public static function originalNameFor(string $name): ?string
+    {
+        return str_ends_with($name, self::TEXT_SUFFIX)
+            ? substr($name, 0, -\strlen(self::TEXT_SUFFIX)).self::ORIGINAL_SUFFIX
+            : null;
     }
 
     /**
@@ -186,7 +213,9 @@ final class Documents
             $nodes = $folder->search($this->searchQuery($remaining, $skip));
 
             foreach ($nodes as $node) {
-                if ($node instanceof File) {
+                // A transcription is shown together with its original, so
+                // it is not listed on its own while the original exists
+                if ($node instanceof File && !$this->hasOriginal($node)) {
                     $files[] = $this->toDocument($node, $source);
                 }
             }
@@ -420,6 +449,30 @@ final class Documents
     }
 
     /**
+     * Whether a file is the transcription of an original next to it.
+     */
+    private function hasOriginal(File $file): bool
+    {
+        $original = self::originalNameFor($file->getName());
+
+        return null !== $original && $this->sibling($file, $original) instanceof File;
+    }
+
+    /**
+     * A readable file of the given name in the same folder.
+     */
+    private function sibling(File $file, string $name): ?File
+    {
+        try {
+            $node = $file->getParent()->get($name);
+        } catch (NotFoundException) {
+            return null;
+        }
+
+        return $node instanceof File && $node->isReadable() ? $node : null;
+    }
+
+    /**
      * Convert a file node to the response type of the Documents API.
      *
      * @param array{folder: Folder, root: string, label: string} $source
@@ -435,7 +488,19 @@ final class Documents
             ? substr($relative, \strlen($source['root']))
             : $relative;
 
+        // The transcription of a scanned original travels with it
+        $textName = self::textNameFor($file->getName());
+        $textFile = null !== $textName ? $this->sibling($file, $textName) : null;
+        $text = null === $textFile ? null : [
+            'fileid' => $textFile->getId(),
+            'path' => (string) $userFolder->getRelativePath($textFile->getPath()),
+            'basename' => $textFile->getName(),
+            'etag' => $textFile->getEtag(),
+            'size' => $textFile->getSize(),
+        ];
+
         return [
+            'text' => $text,
             'fileid' => $file->getId(),
             'path' => $relative,
             'basename' => $file->getName(),
