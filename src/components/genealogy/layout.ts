@@ -34,7 +34,7 @@ const GAP_X = 26;
 const GAP_GROUP = 56;
 
 /** Vertical distance between the bottom of one row and the top of the next. */
-const GAP_Y = 110;
+const GAP_Y = 120;
 
 /** Generations of ancestors drawn without expanding anything. */
 const ANCESTOR_DEPTH = 3;
@@ -69,6 +69,8 @@ export type ChildLink = {
 export type GroupLabel = {
   key: string;
   kind: LabelKind;
+  /** Family whose line the label sits on */
+  familyId: number;
   /** Given name of the person in focus */
   name: string;
   /** Other parent, for children of a partner not drawn */
@@ -264,6 +266,12 @@ type AncestorUnit = {
   desired: number;
 };
 
+/** The row of the person in focus, and the groups it falls into. */
+type Row = {
+  units: Unit[];
+  groups: { kind: LabelKind; familyId: number; from: number; to: number }[];
+};
+
 class Builder {
   private readonly placed = new Set<number>();
   private readonly nodes = new Map<number, { gen: number; x: number }>();
@@ -305,14 +313,14 @@ class Builder {
    * The row of the focus: half siblings on the father's side, the siblings
    * with the focus among them, then half siblings on the mother's side.
    */
-  private focusRow(): { units: Unit[]; groups: { kind: LabelKind; from: number; to: number }[] } {
+  private focusRow(): Row {
     const birth = this.g.birthFamily(this.focus);
     const [father, mother] = birth?.spouses ?? [];
 
     const units: Unit[] = [];
-    const groups: { kind: LabelKind; from: number; to: number }[] = [];
+    const groups: Row['groups'] = [];
 
-    const addGroup = (ids: number[], kind: LabelKind, depth: (id: number) => number) => {
+    const addGroup = (family: IGenealogyFamily, ids: number[], kind: LabelKind, depth: (id: number) => number) => {
       const fresh = ids.filter((id) => !this.placed.has(id));
       if (!fresh.length) return;
 
@@ -321,7 +329,7 @@ class Builder {
         if (this.placed.has(id)) continue; // a partner drawn earlier in the row
         units.push(this.unit(id, 0, depth(id)));
       }
-      groups.push({ kind, from, to: units.length - 1 });
+      groups.push({ kind, familyId: family.id, from, to: units.length - 1 });
     };
 
     // Reserve the parents, so a half sibling's family does not draw them
@@ -334,7 +342,7 @@ class Builder {
         : this.g
             .spouseFamilies(parent)
             .filter((f) => f !== birth)
-            .map((f) => f.children.filter((c) => c !== this.focus));
+            .map((f) => [f, f.children.filter((c) => c !== this.focus)] as const);
 
     // The focus first, so their partner is the one beside them
     const siblings = birth
@@ -343,16 +351,16 @@ class Builder {
     const focusUnit = this.unit(this.focus, 0, 1);
     const kidDepth = (): number => 1;
 
-    for (const ids of half(father)) addGroup(ids, 'half-siblings', kidDepth);
+    for (const [f, ids] of half(father)) addGroup(f, ids, 'half-siblings', kidDepth);
 
     const from = units.length;
     for (const id of siblings) {
       if (id === this.focus) units.push(focusUnit);
       else if (!this.placed.has(id)) units.push(this.unit(id, 0, kidDepth()));
     }
-    groups.push({ kind: 'siblings', from, to: units.length - 1 });
+    groups.push({ kind: 'siblings', familyId: birth?.id ?? 0, from, to: units.length - 1 });
 
-    for (const ids of half(mother)) addGroup(ids, 'half-siblings', kidDepth);
+    for (const [f, ids] of half(mother)) addGroup(f, ids, 'half-siblings', kidDepth);
 
     if (father !== undefined) this.placed.delete(father);
     if (mother !== undefined) this.placed.delete(mother);
@@ -411,7 +419,7 @@ class Builder {
 
   // ---------------------------------------------------------- placement
 
-  private placeRow(row: { units: Unit[]; groups: { kind: LabelKind; from: number; to: number }[] }) {
+  private placeRow(row: Row) {
     let cursor = 0;
     let group = 0;
 
@@ -429,13 +437,15 @@ class Builder {
     for (const g of row.groups) {
       const members = row.units.slice(g.from, g.to + 1);
       if (!members.length) continue;
-      if (g.kind === 'siblings' && members.length < 2) continue;
+      // The parents' label sits on that line already
+      if (g.kind === 'siblings') continue;
 
       const left = Math.min(...members.map((u) => u.x));
       const right = Math.max(...members.map((u) => u.x + unitWidth(u)));
       this.labels.push({
         key: `row-${g.from}`,
         kind: g.kind,
+        familyId: g.familyId,
         name: this.name,
         x: (left + right) / 2,
         y: labelAbove(0),
@@ -453,6 +463,7 @@ class Builder {
 
         this.labels.push({
           key: `kids-${group.family.id}`,
+          familyId: group.family.id,
           kind: !isFocus ? 'nephews' : drawnTogether || partnerId === null ? 'children' : 'children-with',
           name: this.name,
           partner: partnerId !== null ? this.g.person.get(partnerId)?.name : undefined,
@@ -481,6 +492,18 @@ class Builder {
 
     unit.x = below > own ? left + (below - own) / 2 : left;
 
+    // With children of other partners on the left and the drawn couple's
+    // children on the right, the couple sits over the border between the
+    // two. Centred over all of them, the line from the couple would have to
+    // cross the bar to the other families.
+    const others = unit.groups.filter((g) => g.family !== unit.family).flatMap((g) => g.kids);
+    const together = unit.groups.find((g) => g.family === unit.family)?.kids ?? [];
+    if (unit.partner !== null && others.length && together.length) {
+      const border = (Math.max(...others.map((k) => k.x + CARD_WIDTH)) + Math.min(...together.map((k) => k.x))) / 2;
+      const wanted = border - CARD_WIDTH - GAP_X / 2;
+      unit.x = Math.min(Math.max(wanted, left), left + unit.width - own);
+    }
+
     this.nodes.set(unit.id, { gen: unit.gen, x: unit.x });
     if (unit.partner !== null) {
       this.nodes.set(unit.partner, { gen: unit.gen, x: unit.x + CARD_WIDTH + GAP_X });
@@ -495,7 +518,7 @@ class Builder {
    * Each couple is centred over the child it leads to, then the row is
    * pushed apart where couples would overlap.
    */
-  private ancestry(row: { units: Unit[]; groups: { kind: LabelKind; from: number; to: number }[] }) {
+  private ancestry(row: Row) {
     const birth = this.g.birthFamily(this.focus);
     if (!birth) return;
 
@@ -522,6 +545,7 @@ class Builder {
         this.labels.push({
           key: `anc-${unit.family.id}`,
           kind: 'ancestors',
+          familyId: unit.family.id,
           name: this.name,
           level,
           x: unit.x + coupleWidth(unit.ids.length) / 2,
@@ -594,9 +618,8 @@ class Builder {
     }));
     const byId = new Map(nodes.map((n) => [n.id, n]));
 
-    this.buildLines(byId);
-
     const labels = this.labels.map((l) => ({ ...l, x: xOf(l.x), y: l.y - minGen * (CARD_HEIGHT + GAP_Y) + pad }));
+    this.buildLines(byId, labels);
 
     const expanders: Expander[] = [];
     const badges: PartnerBadge[] = [];
@@ -641,8 +664,8 @@ class Builder {
     return { nodes, byId, couples: this.couples, children: this.links, labels, expanders, badges, width, height };
   }
 
-  /** Partner bars, and one line per child from their own parents. */
-  private buildLines(byId: Map<number, LayoutNode>) {
+  /** Partner bars, and the lines from each family down to its children. */
+  private buildLines(byId: Map<number, LayoutNode>, labels: GroupLabel[]) {
     const drawnCouple = new Map<number, IGenealogyFamily>();
 
     for (const family of this.g.families) {
@@ -665,10 +688,15 @@ class Builder {
       drawnCouple.set(family.id, family);
     }
 
-    // Every family with children drawn gets its own lines. Families that
-    // share a row of children get their own height for the horizontal
-    // part, so two marriages never share a bar.
-    const busIndex = new Map<number, number>();
+    // Every family with children drawn hangs from a stem of its own. The
+    // stems of one parent's families meet on a short bar just below that
+    // parent, so a father of three marriages has one line down, a bar, and
+    // three stems, each with its own bracket over its own children. Bars of
+    // different parents that would overlap get different heights.
+    type Stem = { familyId: number; kids: LayoutNode[]; centre: number };
+    type Bus = { key: string; x: number; y: number; bottom: number; row: number; stems: Stem[]; level: number };
+
+    const buses = new Map<string, Bus>();
 
     for (const family of this.g.families) {
       const kids = family.children.map((id) => byId.get(id)).filter((n): n is LayoutNode => !!n);
@@ -677,31 +705,96 @@ class Builder {
 
       // Only children drawn on the next row below these parents
       const parentRow = Math.max(...parents.map((p) => p.gen));
-      const row = kids.filter((k) => k.gen === parentRow + 1);
+      const row = kids.filter((k) => k.gen === parentRow + 1).sort((a, b) => a.x - b.x);
       if (!row.length) continue;
 
-      let joint: { x: number; y: number };
+      let bus: Bus;
       if (drawnCouple.has(family.id)) {
+        // From the middle of the bar between the two partners
         const xs = parents.map((p) => p.x);
-        joint = { x: (Math.min(...xs) + Math.max(...xs) + CARD_WIDTH) / 2, y: parents[0].y + CARD_HEIGHT / 2 };
+        const x = (Math.min(...xs) + Math.max(...xs) + CARD_WIDTH) / 2;
+        bus = {
+          key: `f${family.id}`,
+          x,
+          y: parents[0].y + CARD_HEIGHT / 2,
+          bottom: parents[0].y + CARD_HEIGHT,
+          row: parentRow,
+          stems: [],
+          level: 0,
+        };
       } else {
-        // The one parent drawn here; with both drawn apart, the nearer one
+        // From the bottom of the one parent drawn here
         const parent = parents.find((p) => this.withChildren.has(p.id)) ?? parents[0];
-        joint = { x: parent.x + CARD_WIDTH / 2, y: parent.y + CARD_HEIGHT };
+        const key = `p${parent.id}`;
+        bus = buses.get(key) ?? {
+          key,
+          x: parent.x + CARD_WIDTH / 2,
+          y: parent.y + CARD_HEIGHT,
+          bottom: parent.y + CARD_HEIGHT,
+          row: parentRow,
+          stems: [],
+          level: 0,
+        };
       }
 
-      const index = busIndex.get(parentRow) ?? 0;
-      busIndex.set(parentRow, index + 1);
-      const busY = row[0].y - GAP_Y / 2 + ((index % 3) - 1) * 8;
+      const centre = (row[0].x + row[row.length - 1].x + CARD_WIDTH) / 2;
+      bus.stems.push({ familyId: family.id, kids: row, centre });
+      buses.set(bus.key, bus);
+    }
 
-      for (const kid of row) {
-        const kx = kid.x + CARD_WIDTH / 2;
-        this.links.push({
-          familyId: family.id,
-          childId: kid.id,
-          path: `M ${joint.x} ${joint.y} L ${joint.x} ${busY} L ${kx} ${busY} L ${kx} ${kid.y}`,
-        });
+    // Heights of the bars: overlapping ones of one row go one below another
+    const span = (bus: Bus): [number, number] => {
+      const xs = [bus.x, ...bus.stems.map((s) => s.centre)];
+      return [Math.min(...xs), Math.max(...xs)];
+    };
+    const byRow = new Map<number, Bus[]>();
+    for (const bus of buses.values()) push(byRow, bus.row, bus);
+
+    for (const list of byRow.values()) {
+      const ends: number[] = [];
+      for (const bus of list.sort((a, b) => span(a)[0] - span(b)[0])) {
+        const [left, right] = span(bus);
+        if (right - left < 1) continue; // a straight line needs no bar
+
+        let level = ends.findIndex((end) => end + 16 < left);
+        if (level < 0) level = ends.length;
+        ends[level] = right;
+        bus.level = level;
       }
+    }
+
+    const labelOf = new Map<number, GroupLabel[]>();
+    for (const label of labels) push(labelOf, label.familyId, label);
+
+    for (const bus of buses.values()) {
+      const kidTop = Math.min(...bus.stems.flatMap((s) => s.kids.map((k) => k.y)));
+      const barY = bus.bottom + 18 + bus.level * 12;
+      const bracketY = kidTop - 24;
+      const [left, right] = span(bus);
+
+      let path = `M ${bus.x} ${bus.y} V ${barY}`;
+      if (right - left >= 1) path += ` M ${left} ${barY} H ${right}`;
+
+      for (const stem of bus.stems) {
+        path += ` M ${stem.centre} ${barY} V ${bracketY}`;
+
+        const first = stem.kids[0].x + CARD_WIDTH / 2;
+        const last = stem.kids[stem.kids.length - 1].x + CARD_WIDTH / 2;
+        if (last - first >= 1) path += ` M ${first} ${bracketY} H ${last}`;
+
+        for (const kid of stem.kids) {
+          const kx = kid.x + CARD_WIDTH / 2;
+          path += ` M ${kx} ${bracketY} V ${kid.y}`;
+        }
+
+        // The family's label sits on its stem
+        for (const label of labelOf.get(stem.familyId) ?? []) {
+          label.x = stem.centre;
+          label.y = (barY + bracketY) / 2 + 2;
+        }
+      }
+
+      this.links.push({ familyId: bus.stems[0].familyId, childId: 0, path });
     }
   }
 }

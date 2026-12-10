@@ -9,7 +9,11 @@
           :class="{ divorced: link.divorced }"
           :d="`M ${link.x1} ${link.y} L ${link.x2} ${link.y}`"
         />
-        <path v-for="(link, index) of view.children" :key="`k${index}`" class="edge child" :d="link.path" />
+        <!-- A halo under each family's lines, so a crossing reads as one line passing over another -->
+        <g v-for="(link, index) of view.children" :key="`k${index}`">
+          <path class="edge halo" :d="link.path" />
+          <path class="edge child" :d="link.path" />
+        </g>
       </svg>
 
       <div
@@ -486,6 +490,11 @@ function pointerCentre(): { x: number; y: number } {
     stroke: var(--color-border-dark);
     stroke-width: 2;
     stroke-linejoin: round;
+
+    &.halo {
+      stroke: var(--color-background-dark);
+      stroke-width: 8;
+    }
 
     &.couple {
       stroke: var(--color-primary-element);
